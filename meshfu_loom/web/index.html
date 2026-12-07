@@ -24,11 +24,11 @@
   .split { display:grid; grid-template-columns:18em 1fr; gap:1em; } @media (max-width:700px) { .split { grid-template-columns:1fr; } }
   .convs div { padding:.45em .5em; border-radius:6px; cursor:pointer; } .convs div.on, .convs div:hover { background:var(--bg); }
   .msgs { height:55vh; overflow-y:auto; display:flex; flex-direction:column; gap:.4em; padding:.3em; }
-  .msg { max-width:80%; padding:.45em .7em; border-radius:10px; background:var(--bg); white-space:pre-wrap; word-break:break-word; }
+  .msg { max-width:80%; padding:.45em .7em; border-radius:10px; background:var(--bg); word-break:break-word; } .msg .body { white-space:pre-wrap; }
   .msg.out { align-self:flex-end; background:var(--accent); color:#fff; } .msg .meta { font-size:.75em; opacity:.8; margin-top:.2em; }
   .msg .quote { border-left:3px solid currentColor; padding-left:.4em; opacity:.8; font-size:.88em; margin-bottom:.2em; }
   .msg .reacts { font-size:.9em; } .msg a { color:inherit; }
-  .form { display:grid; grid-template-columns:minmax(10em, 16em) 1fr; gap:.4em .8em; align-items:center; } .form .help { grid-column:2; }
+  .form { display:grid; grid-template-columns:minmax(10em, 16em) 1fr; gap:.4em .8em; align-items:center; } .form .help { grid-column:2; } .form input[type=checkbox] { justify-self:start; }
   .notice { border-left:4px solid var(--accent); }
   .err { color:var(--bad); white-space:pre-wrap; }
   .hidden { display:none !important; }
@@ -153,7 +153,7 @@ function events() {
 // ---- messages
 async function loadConvs() {
   const { conversations } = await api("GET", "/api/conversations");
-  $("convs").innerHTML = conversations.map((c) => `<div data-p="${c.peer}" class="${c.peer === CUR ? "on" : ""}"><b>${esc(c.name || short(c.peer))}</b>${c.unread ? ` <span class="good">●${c.unread}</span>` : ""}<div class="small soft">${ago(c.last_t)}${c.hops != null ? " · " + c.hops + " hops" : ""}</div></div>`).join("") || '<p class="small soft">No conversations yet. Pick someone under People, or start one with their address.</p>';
+  $("convs").innerHTML = conversations.map((c) => `<div data-p="${c.peer}" class="${c.peer === CUR ? "on" : ""}"><b>${esc(c.name || short(c.peer))}</b>${c.unread ? ` <span class="good">●${c.unread}</span>` : ""}<div class="small soft">${ago(c.last_t)}${c.hops != null ? " · " + c.hops + (c.hops === 1 ? " hop" : " hops") : ""}</div></div>`).join("") || '<p class="small soft">No conversations yet. Pick someone under People, or start one with their address.</p>';
   $("convs").querySelectorAll("[data-p]").forEach((d) => d.onclick = () => openChat(d.dataset.p));
 }
 $("newchat").onclick = () => { const a = prompt("Their address (32 hex digits):"); if (a && /^[0-9a-f]{32}$/i.test(a.trim())) openChat(a.trim().toLowerCase()); };
@@ -163,11 +163,11 @@ async function loadChat() {
   if (!CUR) return;
   const { messages } = await api("GET", "/api/messages?peer=" + CUR + "&limit=200");
   const peer = (await api("GET", "/api/peers?q=" + CUR)).peers[0];
-  $("chathead").innerHTML = `<b class="grow">${esc(peer?.name || short(CUR))}</b><span class="small soft">${CUR}${peer?.hops != null ? " · " + peer.hops + " hops via " + esc(peer.via || "?") : ""}</span>`;
+  $("chathead").innerHTML = `<b class="grow">${esc(peer?.name || short(CUR))}</b><span class="small soft">${CUR}${peer?.hops != null ? " · " + peer.hops + (peer.hops === 1 ? " hop" : " hops") + " via " + esc(peer.via || "?") : ""}</span>`;
   const reacts = {};
   for (const m of messages) if (m.reaction_to) (reacts[m.reaction_to] ||= []).push(m.reaction);
   $("msgs").innerHTML = messages.filter((m) => !(m.reaction_to && !m.content)).map((m) => `<div class="msg ${m.dir}" data-h="${m.hash}">
-      ${m.reply_quote ? `<div class="quote">${esc(m.reply_quote)}</div>` : ""}${esc(m.content)}
+      ${m.reply_quote ? `<div class="quote">${esc(m.reply_quote)}</div>` : ""}${m.content ? `<div class="body">${esc(m.content)}</div>` : ""}
       ${(m.files || []).map((f) => `<div>📎 <a href="#" data-f="${f.id}" data-n="${esc(f.name)}">${esc(f.name)}</a> (${bytes(f.size)})</div>`).join("")}
       ${reacts[m.hash] ? `<div class="reacts">${reacts[m.hash].map(esc).join(" ")}</div>` : ""}
       <div class="meta">${new Date(m.t * 1000).toLocaleString()} ${m.dir === "out" ? "· " + (STATES[m.state] || m.state) + (m.state === "sending" && m.progress ? " " + Math.round(m.progress * 100) + "%" : "") : ""}${m.method ? " · " + m.method : ""}

@@ -506,6 +506,10 @@ class Engine:
                 st = _state(LXMF, msg)
                 if st == "failed" and getattr(msg, "try_propagation_on_fail", False):
                     continue                               # the fallback is about to take it
+                if st == "rejected" and msg.desired_method == LXMF.LXMessage.PROPAGATED and not getattr(msg, "loom_legacy", False):
+                    msg.loom_legacy = True                 # once: the node may only take the older kind of stamp
+                    threading.Thread(target=self._legacy_retry, args=(h,), daemon=True).start()
+                    continue
                 prog = round(float(getattr(msg, "progress", 0) or 0), 2)
                 if self.seen_state.get(h) != (st, prog):
                     self.seen_state[h] = (st, prog)
@@ -516,6 +520,35 @@ class Engine:
                     with self.lock:
                         self.inflight.pop(h, None)
                     self.seen_state.pop(h, None)
+
+    def _legacy_retry(self, h):
+        """A propagation node refused the message's stamp. Nodes on LXMF before 1.3 take only the older kind of
+        propagation stamp (LXMF 1.3 nodes take both, for now): send the same message again with one of those."""
+        from LXMF import LXStamper
+        LXMF = self.LXMF
+        row = self.store.message(h)
+        try:
+            msg = self._build(dict(row, extra=dict(row.get("extra") or {}, method_wanted="propagated")))
+            msg.try_propagation_on_fail = False
+            msg.pack()
+            cost = self.router.get_outbound_propagation_cost()
+            if cost is None:
+                raise LoomError("the propagation node's stamp cost is not known")
+            stamp, _ = LXStamper.generate_stamp(msg.transient_id, cost, expand_rounds=LXStamper.WORKBLOCK_EXPAND_ROUNDS_PN_LEGACY)
+            if not stamp:
+                raise LoomError("no stamp could be made")
+            msg.propagation_stamp, msg.propagation_stamp_valid, msg.defer_propagation_stamp = stamp, True, False
+            msg.packed = None
+            msg.pack()
+            msg.loom_legacy = True
+            self.router.handle_outbound(msg)
+            with self.lock:
+                self.inflight[msg.hash.hex()] = msg
+            self.emit("log", {"level": "info", "text": "The propagation node refused the new kind of stamp; sent again with the older kind."})
+        except Exception as e:
+            self.store.set_message(h, state="rejected")
+            self.emit("state", {"hash": h, "peer": row["peer"] if row else None, "state": "rejected", "progress": 0, "method": "propagated"})
+            self.emit("log", {"level": "warning", "text": "retry with an older stamp failed: %s" % e})
 
     # ---- propagation -------------------------------------------------------------------------------------------
     def propagation(self):

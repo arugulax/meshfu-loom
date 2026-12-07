@@ -1,0 +1,270 @@
+{
+ "source": "MeshChatX bundled community interface list (meshchatx.com/interfaces), 0BSD; TCP hubs reachable without overlay networks",
+ "hubs": [
+  {
+   "name": "AT-Vienna-Backbone",
+   "host": "rns.radical.computer",
+   "port": 4242
+  },
+  {
+   "name": "Birdsnet BR",
+   "host": "rns.birdsnet.com.br",
+   "port": 4242
+  },
+  {
+   "name": "bnZ-NODE01 (Gothenburg SE)",
+   "host": "91.207.113.250",
+   "port": 4242
+  },
+  {
+   "name": "Burger's backbone",
+   "host": "188.169.142.232",
+   "port": 4242
+  },
+  {
+   "name": "Burger's Raspberry Pi",
+   "host": "188.169.142.232",
+   "port": 4242
+  },
+  {
+   "name": "carlos.node",
+   "host": "66.42.101.86",
+   "port": 4242
+  },
+  {
+   "name": "Catz Node (TCP)",
+   "host": "77.37.146.243",
+   "port": 4242
+  },
+  {
+   "name": "cavetak",
+   "host": "ret.cavetak.net",
+   "port": 4242
+  },
+  {
+   "name": "CDQ-Drummondville",
+   "host": "reticulum.ddns.net",
+   "port": 4242
+  },
+  {
+   "name": "Central VPS",
+   "host": "131.143.16.170",
+   "port": 4242
+  },
+  {
+   "name": "CRN IPv4 / IPv6",
+   "host": "rns.noderage.org",
+   "port": 4242
+  },
+  {
+   "name": "feather",
+   "host": "rns.feather.onl",
+   "port": 4242
+  },
+  {
+   "name": "g00n.cloud Hub",
+   "host": "dfw.us.g00n.cloud",
+   "port": 6969
+  },
+  {
+   "name": "Helsinki_IP_RNS_Node",
+   "host": "rns.artdaw.com",
+   "port": 4242
+  },
+  {
+   "name": "Inertia.Chat",
+   "host": "use.inertia.chat",
+   "port": 4242
+  },
+  {
+   "name": "jlamothe",
+   "host": "rns.jlamothe.net",
+   "port": 4242
+  },
+  {
+   "name": "jsreed5.org Reticulum Entrypoint",
+   "host": "jsreed5.org",
+   "port": 8256
+  },
+  {
+   "name": "lakakhara's rns",
+   "host": "46.17.104.181",
+   "port": 4242
+  },
+  {
+   "name": "MARI-EL.NET",
+   "host": "rns.mari-el.net",
+   "port": 4242
+  },
+  {
+   "name": "meshage.me",
+   "host": "rns.meshage.me",
+   "port": 4242
+  },
+  {
+   "name": "MichMesh",
+   "host": "rns.michmesh.net",
+   "port": 7822
+  },
+  {
+   "name": "Nexus BackbonePH",
+   "host": "212.227.208.95",
+   "port": 4242
+  },
+  {
+   "name": "noDNS1",
+   "host": "202.61.243.41",
+   "port": 4965
+  },
+  {
+   "name": "QuikStop",
+   "host": "167.114.185.21",
+   "port": 4242
+  },
+  {
+   "name": "Quortal TCP Node",
+   "host": "reticulum.qortal.link",
+   "port": 4242
+  },
+  {
+   "name": "R-Net TCP",
+   "host": "istanbul.reserve.network",
+   "port": 9034
+  },
+  {
+   "name": "RCHE-OCTOBER SRV",
+   "host": "rns1.ddns.net",
+   "port": 4242
+  },
+  {
+   "name": "RMAP",
+   "host": "rmap.world",
+   "port": 4242
+  },
+  {
+   "name": "RNS TCP Node Germany 001",
+   "host": "202.61.243.41",
+   "port": 4965
+  },
+  {
+   "name": "RNS TCP Node Germany 002",
+   "host": "193.26.158.230",
+   "port": 4965
+  },
+  {
+   "name": "rns.amilia.zip",
+   "host": "rns.amilia.zip",
+   "port": 4242
+  },
+  {
+   "name": "rns.h.acked.co.uk",
+   "host": "188.166.83.139",
+   "port": 4242
+  },
+  {
+   "name": "rns.noderage.org (IPv4 / IPv6)",
+   "host": "rns.noderage.org",
+   "port": 4242
+  },
+  {
+   "name": "rns.not-a-number.io",
+   "host": "rns.not-a-number.io",
+   "port": 4242
+  },
+  {
+   "name": "rns.reticulum.world",
+   "host": "rns.reticulum.world",
+   "port": 6666
+  },
+  {
+   "name": "RNS_Transport_US-East",
+   "host": "45.77.109.86",
+   "port": 4965
+  },
+  {
+   "name": "Santino\u2019s Testbed",
+   "host": "66.63.170.233",
+   "port": 4242
+  },
+  {
+   "name": "Shut Up And Hack",
+   "host": "suah.dev",
+   "port": 4343
+  },
+  {
+   "name": "Simply Equipped (US Cloud)",
+   "host": "rns.simplyequipped.com",
+   "port": 4242
+  },
+  {
+   "name": "Slivovica",
+   "host": "213.235.65.180",
+   "port": 4440
+  },
+  {
+   "name": "Sosnitz",
+   "host": "193.180.211.195",
+   "port": 4242
+  },
+  {
+   "name": "SPAGOnet",
+   "host": "rns.pawgslayers.club",
+   "port": 4242
+  },
+  {
+   "name": "SparkN0de",
+   "host": "aspark.uber.space",
+   "port": 44860
+  },
+  {
+   "name": "SWISS RNS",
+   "host": "swiss-rns.cl0ud.ch",
+   "port": 4242
+  },
+  {
+   "name": "Sydney RNS",
+   "host": "sydney.reticulum.au",
+   "port": 4242
+  },
+  {
+   "name": "Synalysis",
+   "host": "reticulum.synalysis.com",
+   "port": 4242
+  },
+  {
+   "name": "Typenull",
+   "host": "rns.typenull.net",
+   "port": 4242
+  },
+  {
+   "name": "UTN Backbone",
+   "host": "rns.utn.lol",
+   "port": 4965
+  },
+  {
+   "name": "Washmesh",
+   "host": "reticulum.washmesh.net",
+   "port": 7242
+  },
+  {
+   "name": "WDGWars Node",
+   "host": "rns.wdgwars.pl",
+   "port": 4242
+  },
+  {
+   "name": "wisco.network - tcp",
+   "host": "rns.wisco.network",
+   "port": 4242
+  },
+  {
+   "name": "zer0bitz | IPv4/6",
+   "host": "zer0bitz.ddns.net",
+   "port": 4242
+  },
+  {
+   "name": "ZHULONG1 - Hong Kong Node",
+   "host": "103.195.4.226",
+   "port": 4242
+  }
+ ]
+}

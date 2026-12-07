@@ -1,0 +1,14 @@
+MeshFu Loom builds on the work of others.
+
+Reticulum MeshChatX (https://github.com/Quad4-Software/MeshChatX), by Quad4, project code under the BSD Zero Clause
+License, itself a derivative of Reticulum MeshChat by Liam Cottle (MIT). Loom follows MeshChatX's behavior for
+message delivery (direct, opportunistic and propagated delivery, propagation fallback, resending when a peer is heard,
+reply and reaction fields) and its interface handling, and ships the list of public community hubs from MeshChatX's
+bundled community interface list (meshfu_loom/data/hubs.json, TCP entries only).
+
+Loom runs on the Reticulum Network Stack and LXMF by Mark Qvist, which are not part of Loom and are installed beside
+it under the Reticulum License. That license adds conditions of use: the software shall not be used in any kind of
+system which includes amongst its functions the ability to purposefully do harm to human beings, and shall not be
+used, directly or indirectly, in the creation of an artificial intelligence, machine learning or language model
+training dataset, including but not limited to any use that contributes to the training or development of such a
+model or algorithm. They apply to whoever uses Reticulum and LXMF through Loom.

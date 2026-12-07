@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeshFu Loom</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --soft:#5d6677; --line:#dde1e8; --accent:#2563eb; --good:#15803d; --bad:#b91c1c; --warn:#a16207; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171d; --card:#1d2129; --ink:#e6e9ef; --soft:#9aa3b2; --line:#323846; --accent:#5b8def; --good:#4ade80; --bad:#f87171; --warn:#facc15; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; gap:1em; align-items:center; padding:.6em 1em; background:var(--card); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:1.1em; margin:0; } header .me { color:var(--soft); font-size:.9em; }
+  nav { display:flex; gap:.3em; flex-wrap:wrap; margin-left:auto; }
+  nav button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  main { padding:1em; max-width:70em; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:1em; margin-bottom:1em; }
+  button, input, select, textarea { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:.35em .7em; }
+  button { cursor:pointer; } button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:.5em; align-items:center; flex-wrap:wrap; } .grow { flex:1; }
+  .soft { color:var(--soft); } .small { font-size:.88em; } .good { color:var(--good); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  table { width:100%; border-collapse:collapse; } td, th { text-align:left; padding:.35em .4em; border-bottom:1px solid var(--line); vertical-align:top; }
+  .split { display:grid; grid-template-columns:18em 1fr; gap:1em; } @media (max-width:700px) { .split { grid-template-columns:1fr; } }
+  .convs div { padding:.45em .5em; border-radius:6px; cursor:pointer; } .convs div.on, .convs div:hover { background:var(--bg); }
+  .msgs { height:55vh; overflow-y:auto; display:flex; flex-direction:column; gap:.4em; padding:.3em; }
+  .msg { max-width:80%; padding:.45em .7em; border-radius:10px; background:var(--bg); white-space:pre-wrap; word-break:break-word; }
+  .msg.out { align-self:flex-end; background:var(--accent); color:#fff; } .msg .meta { font-size:.75em; opacity:.8; margin-top:.2em; }
+  .msg .quote { border-left:3px solid currentColor; padding-left:.4em; opacity:.8; font-size:.88em; margin-bottom:.2em; }
+  .msg .reacts { font-size:.9em; } .msg a { color:inherit; }
+  .form { display:grid; grid-template-columns:minmax(10em, 16em) 1fr; gap:.4em .8em; align-items:center; } .form .help { grid-column:2; }
+  .notice { border-left:4px solid var(--accent); }
+  .err { color:var(--bad); white-space:pre-wrap; }
+  .hidden { display:none !important; }
+  code { font-size:.9em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MeshFu Loom</h1><span class="me" id="me"></span>
+  <nav id="nav" class="hidden">
+    <button data-tab="messages" class="on">Messages</button><button data-tab="peers">People</button>
+    <button data-tab="interfaces">Interfaces</button><button data-tab="rnode">RNode</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+</header>
+<main>
+  <div id="login" class="card">
+    <h3>Sign in</h3>
+    <p class="soft small">Enter this node's token. It is in the file <code>api.token</code> in Loom's data folder, or run <code>meshfu-loom token</code>.</p>
+    <div class="row"><input id="tok" type="password" class="grow" autocomplete="current-password"><button class="primary" id="go">Sign in</button></div>
+    <p class="err" id="loginerr"></p>
+  </div>
+  <div id="app" class="hidden">
+    <div id="banner"></div>
+    <section data-pane="messages">
+      <div class="split">
+        <div class="card"><div class="row"><b class="grow">Conversations</b><button id="newchat">New</button></div><div class="convs" id="convs"></div></div>
+        <div class="card"><div id="chathead" class="row"></div><div class="msgs" id="msgs"></div>
+          <div id="replying" class="small soft hidden"></div>
+          <div class="row"><textarea id="text" rows="2" class="grow" placeholder="Message"></textarea>
+            <label class="small"><input type="file" id="attach" multiple hidden>📎</label><button class="primary" id="send">Send</button></div>
+          <p class="err" id="senderr"></p></div>
+      </div>
+    </section>
+    <section data-pane="peers" class="hidden"><div class="card">
+      <div class="row"><b class="grow">People heard on the network</b><input id="peerq" placeholder="Search"><button id="announce">Announce me</button></div>
+      <table><thead><tr><th>Name</th><th>Address</th><th>Hops</th><th>Through</th><th>Last heard</th><th></th></tr></thead><tbody id="peers"></tbody></table>
+    </div></section>
+    <section data-pane="interfaces" class="hidden">
+      <div class="card"><div class="row"><b class="grow">Interfaces</b><span id="pending" class="warn small"></span><button id="restart" class="primary hidden">Restart to apply</button></div>
+        <table><thead><tr><th>Name</th><th>Type</th><th>State</th><th>Traffic</th><th></th></tr></thead><tbody id="ifaces"></tbody></table></div>
+      <div class="card"><b>Add an interface</b>
+        <div class="row" id="presets" style="margin:.5em 0"></div>
+        <div class="row"><select id="itype"></select><button id="iform">Set up by hand</button></div>
+        <div id="iedit"></div><p class="err" id="ierr"></p></div>
+    </section>
+    <section data-pane="rnode" class="hidden"><div class="card">
+      <b>Set up an RNode</b>
+      <p class="soft small">For a LoRa board that already runs RNode firmware. Loom reads it, sets it up and adds it as an interface. It never writes firmware: flash new boards with a flasher made for them.</p>
+      <div class="row"><select id="rport" class="grow"></select><button id="rscan">Look again</button><button id="rinfo">Read board</button></div>
+      <pre id="rout" class="small soft"></pre>
+      <div id="rform"></div><p class="err" id="rerr"></p>
+    </div></section>
+    <section data-pane="settings" class="hidden">
+      <div class="card"><b>This node</b><div class="form" style="margin-top:.6em">
+        <label for="sname">Name others see</label><input id="sname" maxlength="40" placeholder="(not announced until set)">
+        <label for="sann">Announce every (minutes)</label><input id="sann" type="number" min="0" max="1440">
+        <label for="spub">Join the public network</label><input id="spub" type="checkbox">
+        <label for="stra">Route for others (transport)</label><input id="stra" type="checkbox">
+        <span></span><div class="row"><button class="primary" id="ssave">Save</button><span id="ssaved" class="small soft"></span></div>
+      </div><p class="small soft">Joining the public network and routing for others take effect after a restart.</p></div>
+      <div class="card"><b>Messages left for later (propagation)</b><div id="prop"></div></div>
+      <div class="card"><b>Identity</b><div id="idents"></div></div>
+      <div class="card"><b>Plugins</b><div id="plugins"></div></div>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let TOKEN = localStorage.getItem("loom-token") || "";
+let ME = null, TYPES = null, CUR = null, REPLY = null, STATUS = null;
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ago = (t) => { if (!t) return ""; const s = Date.now() / 1000 - t; return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : new Date(t * 1000).toLocaleDateString(); };
+const bytes = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB";
+const short = (h) => h ? h.slice(0, 8) + "…" + h.slice(-4) : "";
+
+async function api(method, path, body) {
+  const r = await fetch(path.replace(/^\//, ""), { method, headers: { "Authorization": "Bearer " + TOKEN, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.detail || r.statusText); e.code = j.code; e.status = r.status; throw e; }
+  return j;
+}
+
+$("go").onclick = async () => { TOKEN = $("tok").value.trim(); try { await start(); localStorage.setItem("loom-token", TOKEN); } catch (e) { $("loginerr").textContent = e.message; } };
+$("tok").onkeydown = (e) => { if (e.key === "Enter") $("go").click(); };
+document.querySelectorAll("#nav button").forEach((b) => b.onclick = () => tab(b.dataset.tab));
+function tab(name) {
+  document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  document.querySelectorAll("[data-pane]").forEach((p) => p.classList.toggle("hidden", p.dataset.pane !== name));
+  ({ messages: loadConvs, peers: loadPeers, interfaces: loadIfaces, rnode: loadPorts, settings: loadSettings })[name]();
+}
+
+async function start() {
+  STATUS = await api("GET", "/api/status");
+  ME = STATUS.me;
+  TYPES = await api("GET", "/api/interfaces/types");
+  $("login").classList.add("hidden"); $("app").classList.remove("hidden"); $("nav").classList.remove("hidden");
+  showMe(); banner(); loadConvs(); events();
+}
+function showMe() { $("me").textContent = (ME.name || "(no name yet)") + " · " + ME.address; }
+function banner() {
+  let h = "";
+  if (STATUS.first_run_notice) h += `<div class="card notice"><b>This node has joined the public Reticulum network.</b><p class="small">It linked to community hubs on the internet, so anyone on the public network can reach it, and it is announced with ${ME.name ? "the name “" + esc(ME.name) + "”" : "no name until you set one"}. To keep it to your own networks, switch “Join the public network” off under Settings and restart.</p><div class="row"><button id="okpub">Understood</button><button id="offpub">Stay off the public network</button></div></div>`;
+  for (const n of STATUS.notes || []) h += `<div class="card small soft">${esc(n)}</div>`;
+  $("banner").innerHTML = h;
+  if ($("okpub")) $("okpub").onclick = async () => { await api("PUT", "/api/settings", { public_notice_seen: true }); STATUS.first_run_notice = false; banner(); };
+  if ($("offpub")) $("offpub").onclick = async () => { await api("PUT", "/api/settings", { public: false, public_notice_seen: true }); await api("POST", "/api/restart"); $("banner").innerHTML = '<div class="card">Restarting without the public network…</div>'; setTimeout(() => location.reload(), 6000); };
+}
+
+function events() {
+  const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + location.pathname.replace(/[^/]*$/, "") + "api/events");
+  ws.onopen = () => ws.send(JSON.stringify({ token: TOKEN }));
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.ev === "message" || m.ev === "state") { if (CUR && m.data && m.data.peer === CUR) loadChat(); loadConvs(); }
+    if (m.ev === "peer" && !$("peers").closest("section").classList.contains("hidden")) loadPeers();
+  };
+  ws.onclose = () => setTimeout(events, 3000);
+}
+
+// ---- messages
+async function loadConvs() {
+  const { conversations } = await api("GET", "/api/conversations");
+  $("convs").innerHTML = conversations.map((c) => `<div data-p="${c.peer}" class="${c.peer === CUR ? "on" : ""}"><b>${esc(c.name || short(c.peer))}</b>${c.unread ? ` <span class="good">●${c.unread}</span>` : ""}<div class="small soft">${ago(c.last_t)}${c.hops != null ? " · " + c.hops + " hops" : ""}</div></div>`).join("") || '<p class="small soft">No conversations yet. Pick someone under People, or start one with their address.</p>';
+  $("convs").querySelectorAll("[data-p]").forEach((d) => d.onclick = () => openChat(d.dataset.p));
+}
+$("newchat").onclick = () => { const a = prompt("Their address (32 hex digits):"); if (a && /^[0-9a-f]{32}$/i.test(a.trim())) openChat(a.trim().toLowerCase()); };
+async function openChat(p) { CUR = p; REPLY = null; $("replying").classList.add("hidden"); tab("messages"); await loadChat(); api("POST", `/api/conversations/${p}/read`).then(loadConvs); }
+const STATES = { queued: "queued", sending: "sending…", sent: "sent", delivered: "✓ delivered", stored: "left on the propagation node", failed: "✗ not delivered", waiting: "waiting until they are heard", rejected: "refused", cancelled: "cancelled", received: "" };
+async function loadChat() {
+  if (!CUR) return;
+  const { messages } = await api("GET", "/api/messages?peer=" + CUR + "&limit=200");
+  const peer = (await api("GET", "/api/peers?q=" + CUR)).peers[0];
+  $("chathead").innerHTML = `<b class="grow">${esc(peer?.name || short(CUR))}</b><span class="small soft">${CUR}${peer?.hops != null ? " · " + peer.hops + " hops via " + esc(peer.via || "?") : ""}</span>`;
+  const reacts = {};
+  for (const m of messages) if (m.reaction_to) (reacts[m.reaction_to] ||= []).push(m.reaction);
+  $("msgs").innerHTML = messages.filter((m) => !(m.reaction_to && !m.content)).map((m) => `<div class="msg ${m.dir}" data-h="${m.hash}">
+      ${m.reply_quote ? `<div class="quote">${esc(m.reply_quote)}</div>` : ""}${esc(m.content)}
+      ${(m.files || []).map((f) => `<div>📎 <a href="#" data-f="${f.id}" data-n="${esc(f.name)}">${esc(f.name)}</a> (${bytes(f.size)})</div>`).join("")}
+      ${reacts[m.hash] ? `<div class="reacts">${reacts[m.hash].map(esc).join(" ")}</div>` : ""}
+      <div class="meta">${new Date(m.t * 1000).toLocaleString()} ${m.dir === "out" ? "· " + (STATES[m.state] || m.state) + (m.state === "sending" && m.progress ? " " + Math.round(m.progress * 100) + "%" : "") : ""}${m.method ? " · " + m.method : ""}
+        · <a href="#" data-reply="${m.hash}">reply</a> · <a href="#" data-react="${m.hash}">👍</a>${m.dir === "out" && ["failed", "waiting"].includes(m.state) ? ` · <a href="#" data-resend="${m.hash}">try again</a>` : ""}</div></div>`).join("");
+  const box = $("msgs"); box.scrollTop = box.scrollHeight;
+  box.querySelectorAll("[data-reply]").forEach((a) => a.onclick = (e) => { e.preventDefault(); REPLY = a.dataset.reply; $("replying").textContent = "Replying… (Esc to stop)"; $("replying").classList.remove("hidden"); $("text").focus(); });
+  box.querySelectorAll("[data-react]").forEach((a) => a.onclick = (e) => { e.preventDefault(); send({ reaction: { to: a.dataset.react, emoji: "👍" } }); });
+  box.querySelectorAll("[data-resend]").forEach((a) => a.onclick = async (e) => { e.preventDefault(); try { await api("POST", `/api/messages/${a.dataset.resend}/resend`); loadChat(); } catch (x) { $("senderr").textContent = x.message; } });
+  box.querySelectorAll("[data-f]").forEach((a) => a.onclick = async (e) => { e.preventDefault(); const r = await fetch("api/files/" + a.dataset.f, { headers: { Authorization: "Bearer " + TOKEN } }); const u = URL.createObjectURL(await r.blob()); const l = document.createElement("a"); l.href = u; l.download = a.dataset.n; l.click(); });
+}
+$("text").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("send").click(); } if (e.key === "Escape") { REPLY = null; $("replying").classList.add("hidden"); } };
+$("send").onclick = async () => {
+  const files = [];
+  for (const f of $("attach").files) files.push({ name: f.name, data_b64: await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1]); r.readAsDataURL(f); }) });
+  send({ text: $("text").value, reply_to: REPLY, files: files.length ? files : null });
+};
+async function send(extra, force) {
+  if (!CUR) { $("senderr").textContent = "Choose a conversation first."; return; }
+  $("senderr").textContent = "";
+  try {
+    await api("POST", "/api/messages", Object.assign({ peer: CUR, force: !!force }, extra));
+    if (!extra.reaction) { $("text").value = ""; $("attach").value = ""; REPLY = null; $("replying").classList.add("hidden"); }
+    loadChat(); loadConvs();
+  } catch (e) {
+    if (e.code === "slow_link" && confirm(e.message)) return send(extra, true);
+    $("senderr").textContent = e.message;
+  }
+}
+
+// ---- people
+async function loadPeers() {
+  const { peers } = await api("GET", "/api/peers" + ($("peerq").value ? "?q=" + encodeURIComponent($("peerq").value) : ""));
+  $("peers").innerHTML = peers.map((p) => `<tr><td>${esc(p.name || "")}</td><td><code>${p.hash}</code></td><td>${p.hops ?? ""}</td><td class="small">${esc(p.via || "")}</td><td class="small">${ago(p.last_t)}</td><td><button data-p="${p.hash}">Message</button></td></tr>`).join("") || '<tr><td colspan="6" class="soft">Nobody heard yet. People appear when their nodes announce.</td></tr>';
+  $("peers").querySelectorAll("[data-p]").forEach((b) => b.onclick = () => openChat(b.dataset.p));
+}
+$("peerq").oninput = loadPeers;
+$("announce").onclick = async () => { await api("POST", "/api/announce"); $("announce").textContent = "Announced"; setTimeout(() => $("announce").textContent = "Announce me", 2000); };
+
+// ---- interfaces
+async function loadIfaces() {
+  const d = await api("GET", "/api/interfaces");
+  $("pending").textContent = d.pending_restart.length ? "Changes wait for a restart." : "";
+  $("restart").classList.toggle("hidden", !d.pending_restart.length);
+  $("ifaces").innerHTML = d.interfaces.map((i) => `<tr><td><b>${esc(i.name)}</b>${i.origin === "public" ? ' <span class="small soft">(public network)</span>' : ""}</td><td class="small">${esc(TYPES.types[i.type]?.title || i.type)}<br><span class="soft">${esc(i.target_host ? i.target_host + ":" + i.target_port : i.port || i.listen_port || "")}</span></td>
+    <td>${i.enabled === false ? '<span class="soft">off</span>' : i.live ? (i.live.online ? '<span class="good">up</span>' : '<span class="bad">down</span>') + (i.live.clients ? " · " + i.live.clients + " connected" : "") : '<span class="warn">after restart</span>'}</td>
+    <td class="small">${i.live ? "↓" + bytes(i.live.rx) + " ↑" + bytes(i.live.tx) : ""}</td>
+    <td><button data-t="${esc(i.name)}">${i.enabled === false ? "Turn on" : "Turn off"}</button> <button data-d="${esc(i.name)}">Remove</button></td></tr>`).join("") || '<tr><td colspan="5" class="soft">No interfaces: this node reaches nobody. Add one below.</td></tr>';
+  $("ifaces").querySelectorAll("[data-d]").forEach((b) => b.onclick = async () => { if (confirm("Remove " + b.dataset.d + "?")) { await api("DELETE", "/api/interfaces/" + encodeURIComponent(b.dataset.d)); loadIfaces(); } });
+  $("ifaces").querySelectorAll("[data-t]").forEach((b) => b.onclick = async () => { const i = d.interfaces.find((x) => x.name === b.dataset.t); await api("PUT", "/api/interfaces/" + encodeURIComponent(i.name), Object.assign({}, i, { enabled: i.enabled === false, live: undefined, passphrase: undefined })); loadIfaces(); });
+  const presets = await api("GET", "/api/interfaces/presets");
+  $("presets").innerHTML = presets.map((p) => `<button data-pre="${p.id}" title="${esc(p.help)}">${esc(p.title)}</button>`).join("");
+  $("presets").querySelectorAll("[data-pre]").forEach((b) => b.onclick = () => preset(presets.find((p) => p.id === b.dataset.pre)));
+  $("itype").innerHTML = Object.entries(TYPES.types).map(([k, t]) => `<option value="${k}">${esc(t.title)}</option>`).join("");
+}
+$("restart").onclick = async () => { await api("POST", "/api/restart"); $("pending").textContent = "Restarting…"; setTimeout(async () => { for (let i = 0; i < 20; i++) { try { STATUS = await api("GET", "/api/status"); break; } catch (e) { await new Promise((r) => setTimeout(r, 1000)); } } banner(); loadIfaces(); }, 2500); };
+$("iform").onclick = () => editForm({ type: $("itype").value, name: "" }, []);
+async function preset(p) {
+  $("ierr").textContent = "";
+  if (p.fills === "public") { await api("PUT", "/api/settings", { public: true }); $("ierr").textContent = ""; loadIfaces(); alert("The public network is switched on: Loom picks the fastest hubs at the next restart."); return; }
+  editForm(Object.assign({}, p.interface), p.ask || []);
+}
+function editForm(iface, ask) {
+  const t = TYPES.types[iface.type];
+  const fields = t.fields.filter((f) => !f.advanced || ask.includes(f.key));
+  const adv = t.fields.filter((f) => f.advanced && !ask.includes(f.key));
+  const input = (f) => { const v = iface[f.key] ?? f.default ?? ""; const id = "f_" + f.key;
+    if (f.kind === "bool") return `<input type="checkbox" id="${id}" ${v ? "checked" : ""}>`;
+    if (f.kind === "choice") return `<select id="${id}">${f.choices.map((c) => `<option value="${c}" ${String(c) === String(v) ? "selected" : ""}>${esc(f.key === "region" ? TYPES.regions[c].title : c)}</option>`).join("")}</select>`;
+    if (f.kind === "serial") return `<input id="${id}" value="${esc(v)}" list="serials">`;
+    return `<input id="${id}" type="${f.kind === "secret" ? "password" : "text"}" value="${esc(Array.isArray(v) ? v.join(", ") : v)}">`; };
+  const rows = (fs) => fs.map((f) => `<label for="f_${f.key}">${esc(f.label)}${f.required ? " *" : ""}</label>${input(f)}${f.help ? `<span class="help small soft">${esc(f.help)}</span>` : ""}`).join("");
+  $("iedit").innerHTML = `<p class="small soft">${esc(t.help)}</p><div class="form"><label for="f_name">Name *</label><input id="f_name" value="${esc(iface.name)}">${rows(fields)}</div>
+    <details><summary class="small">More settings</summary><div class="form">${rows(adv)}</div></details>
+    <datalist id="serials"></datalist><div class="row" style="margin-top:.6em"><button class="primary" id="isave">Add</button><button id="icancel">Cancel</button></div>`;
+  api("GET", "/api/ports").then((d) => $("serials").innerHTML = d.ports.map((p) => `<option value="${esc(p.port)}">${esc(p.description)}</option>`).join("")).catch(() => {});
+  $("icancel").onclick = () => $("iedit").innerHTML = "";
+  $("isave").onclick = async () => {
+    const body = { type: iface.type, name: $("f_name").value };
+    for (const f of t.fields) { const el = $("f_" + f.key); if (!el) continue; body[f.key] = f.kind === "bool" ? el.checked : el.value === "" ? null : el.value; }
+    try { await api("POST", "/api/interfaces", body); $("iedit").innerHTML = ""; $("ierr").textContent = ""; loadIfaces(); } catch (e) { $("ierr").textContent = e.message; }
+  };
+}
+
+// ---- RNode
+async function loadPorts() {
+  try { const d = await api("GET", "/api/ports"); $("rport").innerHTML = d.ports.map((p) => `<option value="${esc(p.port)}">${esc(p.port)} ${esc(p.description)}${d.in_use.includes(p.port) ? " (in use)" : ""}</option>`).join("") || "<option value=''>No serial ports found</option>"; }
+  catch (e) { $("rerr").textContent = e.message; }
+}
+$("rscan").onclick = loadPorts;
+$("rinfo").onclick = async () => {
+  $("rerr").textContent = ""; $("rout").textContent = "Reading the board…"; $("rform").innerHTML = "";
+  try {
+    const d = await api("POST", "/api/rnode/info", { port: $("rport").value });
+    $("rout").textContent = d.lines.join("\n");
+    const regions = Object.entries(TYPES.regions).map(([k, r]) => `<option value="${k}">${esc(r.title)}</option>`).join("");
+    $("rform").innerHTML = `<div class="form"><label>Use</label><span>Normal mode, controlled by this node (for an interface here)</span>
+      <label for="r_name">Interface name</label><input id="r_name" value="LoRa">
+      <label for="r_region">Region</label><select id="r_region">${regions}</select>
+      <label for="r_freq">Frequency (Hz)</label><input id="r_freq" value="914875000">
+      <label for="r_bw">Bandwidth (Hz)</label><select id="r_bw">${TYPES.types.RNodeInterface.fields.find((f) => f.key === "bandwidth").choices.map((b) => `<option ${b === 125000 ? "selected" : ""}>${b}</option>`).join("")}</select>
+      <label for="r_txp">Power (dBm)</label><input id="r_txp" value="17">
+      <label for="r_sf">Spreading factor</label><input id="r_sf" value="8">
+      <label for="r_cr">Coding rate</label><input id="r_cr" value="5">
+      <label for="r_bt">Bluetooth</label><select id="r_bt"><option value="">leave as it is</option><option value="on">on</option><option value="off">off</option><option value="pair">pairing mode</option></select>
+      <label for="r_disp">Display brightness (0-255)</label><input id="r_disp" placeholder="leave as it is"></div>
+      <p class="small soft">Every node that should hear this one must use the same frequency, bandwidth, spreading factor and coding rate.</p>
+      <button class="primary" id="rgo">Set up and add as interface</button>`;
+    $("rgo").onclick = async () => {
+      try {
+        const r = await api("POST", "/api/rnode/provision", { port: $("rport").value, mode: "normal", bluetooth: $("r_bt").value || null, display_intensity: $("r_disp").value || null,
+          add_interface: { name: $("r_name").value, region: $("r_region").value, frequency: $("r_freq").value, bandwidth: $("r_bw").value, txpower: $("r_txp").value, spreadingfactor: $("r_sf").value, codingrate: $("r_cr").value } });
+        $("rout").textContent = "Done: " + (r.done.join(", ") || "nothing changed on the board") + (r.interface ? ". Interface “" + r.interface + "” added: restart under Interfaces to use it." : "");
+        $("rform").innerHTML = "";
+      } catch (e) { $("rerr").textContent = e.message; }
+    };
+  } catch (e) { $("rout").textContent = ""; $("rerr").textContent = e.message; }
+};
+
+// ---- settings
+async function loadSettings() {
+  const s = await api("GET", "/api/settings");
+  $("sname").value = s.name; $("sann").value = s.announce_every_min; $("spub").checked = s.public; $("stra").checked = s.transport;
+  const p = await api("GET", "/api/propagation");
+  $("prop").innerHTML = `<p class="small soft">A propagation node keeps messages for people who are not reachable, until they collect them.</p>
+    <div class="form"><label for="pnode">Node in use</label><select id="pnode"><option value="">none</option>${p.heard.map((n) => `<option value="${n.hash}" ${n.hash === p.node ? "selected" : ""}>${esc(n.name || short(n.hash))}${n.hops != null ? " · " + n.hops + " hops" : ""}</option>`).join("")}${p.node && !p.heard.some((n) => n.hash === p.node) ? `<option value="${p.node}" selected>${short(p.node)}</option>` : ""}</select>
+    <label for="pauto">Choose the nearest by itself</label><input type="checkbox" id="pauto" ${p.auto ? "checked" : ""}>
+    <label for="pfall">Leave undeliverable messages there</label><input type="checkbox" id="pfall" ${p.fallback ? "checked" : ""}>
+    <label for="psync">Collect every (minutes)</label><input id="psync" type="number" value="${p.sync_every_min}"></div>
+    <div class="row" style="margin-top:.5em"><button id="psave">Save</button><button id="pnow">Collect now</button><span id="pmsg" class="small soft"></span></div>`;
+  $("psave").onclick = async () => { await api("PUT", "/api/propagation", { node: $("pnode").value, auto: $("pauto").checked, fallback: $("pfall").checked, sync_every_min: +$("psync").value }); $("pmsg").textContent = "Saved."; };
+  $("pnow").onclick = async () => { try { await api("POST", "/api/propagation/sync"); $("pmsg").textContent = "Asked; waiting messages will arrive."; } catch (e) { $("pmsg").textContent = e.message; } };
+  const { identities } = await api("GET", "/api/identities");
+  $("idents").innerHTML = identities.map((i) => `<div class="row"><code class="grow">${i.address}</code>${i.active ? '<b class="small">in use</b>' : `<button data-use="${i.identity}">Use</button>`}<button data-exp="${i.identity}">Export key</button></div>`).join("") +
+    `<div class="row" style="margin-top:.5em"><button id="inew">New identity</button><button id="iimp">Import a key</button></div><pre id="iout" class="small"></pre>`;
+  $("idents").querySelectorAll("[data-use]").forEach((b) => b.onclick = async () => { await api("POST", `/api/identities/${b.dataset.use}/use`); alert("Restart under Interfaces to switch."); });
+  $("idents").querySelectorAll("[data-exp]").forEach((b) => b.onclick = async () => { if (!confirm("Anyone with this key can read this identity's messages and speak as it. Show it?")) return; const r = await api("POST", `/api/identities/${b.dataset.exp}/export`, { confirm: "EXPORT" }); $("iout").textContent = r.base32; });
+  $("inew").onclick = async () => { await api("POST", "/api/identities", {}); loadSettings(); };
+  $("iimp").onclick = async () => { const k = prompt("The identity's key (base32 from Sideband, or hex):"); if (k) { try { await api("POST", "/api/identities", { key: k }); loadSettings(); } catch (e) { alert(e.message); } } };
+  const pl = await api("GET", "/api/plugins");
+  $("plugins").innerHTML = pl.plugins.map((p) => `<div class="row"><label class="grow"><input type="checkbox" data-pl="${p.id}" ${p.enabled ? "checked" : ""}> <b>${esc(p.title)}</b> <span class="small soft">${esc(p.description)}</span>${p.error ? ` <span class="bad small">${esc(p.error)}</span>` : ""}</label></div>`).join("") + '<p class="small soft">Plugins switch on or off with the next restart.</p>';
+  $("plugins").querySelectorAll("[data-pl]").forEach((c) => c.onchange = () => api("PUT", "/api/plugins/" + c.dataset.pl, { enabled: c.checked }));
+}
+$("ssave").onclick = async () => {
+  const r = await api("PUT", "/api/settings", { name: $("sname").value, announce_every_min: +$("sann").value, public: $("spub").checked, transport: $("stra").checked });
+  ME.name = r.name; showMe(); $("ssaved").textContent = r.pending_restart.length ? "Saved; restart under Interfaces to apply." : "Saved.";
+};
+
+// signed in already (a stored token, or MeshFu, which signs this page in for its administrators): no sign-in form
+start().catch(() => { localStorage.removeItem("loom-token"); TOKEN = ""; });
+</script>
+</body>
+</html>

@@ -243,8 +243,7 @@ while True:
 @pytest.mark.skipif(not os.environ.get("LOOM_OLD_LXMD"), reason="set LOOM_OLD_LXMD to an lxmd from LXMF 1.2 to run this")
 def test_an_older_propagation_node_is_remembered(net, tmp_path):
     """LXMF before 1.3 takes only the older kind of propagation stamp and throttles a sender that sends the new kind.
-    The first message is refused and sent again with the older kind; the node is remembered, so the next one goes
-    with the older kind at once."""
+    The node's announce says its version, so the older kind goes at once and nothing is refused."""
     a = net("Alpha", server=True, transport=True)
     lx, rn = tmp_path / "lxmd", tmp_path / "lxmd-rns"
     lx.mkdir()
@@ -262,14 +261,14 @@ def test_an_older_propagation_node_is_remembered(net, tmp_path):
         pn = b.get("/api/propagation")["node"]
         c = net("Charlie")
         assert wait(lambda: b.knows(c), 30)
+        st = b.get("/api/propagation")
+        assert st["node_lxmf"] == "1.2.1" and st["older_stamps"] is True
         b.post("/api/messages", {"peer": c.address, "text": "first", "method": "propagated"})
         assert wait(lambda: b.messages(c.address)[-1]["state"] == "stored", 240), b.messages(c.address)[-1]
-        assert pn in b.get("/api/settings")["pn_legacy"]
-        st = b.get("/api/propagation")
-        assert st["older_stamps"] is True and st["refused_since_start"] == 1
+        assert b.get("/api/propagation")["refused_since_start"] == 0
         b.post("/api/messages", {"peer": c.address, "text": "second", "method": "propagated"})
         assert wait(lambda: b.messages(c.address)[-1]["state"] == "stored", 120), b.messages(c.address)[-1]
-        assert b.get("/api/propagation")["refused_since_start"] == 1     # no refusal (and no throttling) the second time
+        assert b.get("/api/propagation")["refused_since_start"] == 0     # never refused, so never throttled
     finally:
         lxmd.terminate()
         lxmd.wait(10)

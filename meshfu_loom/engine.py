@@ -482,9 +482,27 @@ class Engine(People, Sharing):
         msg.register_failed_callback(self._failed)
         return msg
 
+    def _pn_version(self, pn):
+        """The LXMF version a propagation node announces (its metadata carries it), as a tuple, or None."""
+        try:
+            import RNS.vendor.umsgpack as msgpack
+            from LXMF.LXMF import PN_META_VERSION
+            data = msgpack.unpackb(self.RNS.Identity.recall_app_data(pn))
+            v = data[6].get(PN_META_VERSION)
+            v = v.decode() if isinstance(v, (bytes, bytearray)) else str(v)
+            return tuple(int(x) for x in v.split(".")[:3])
+        except Exception:
+            return None
+
     def _pn_needs_legacy(self):
+        """The older kind of stamp for a node known to need it, or announcing an LXMF before 1.3: no refusal first."""
         pn = self.router.get_outbound_propagation_node()
-        return pn is not None and pn.hex() in (self.settings["pn_legacy"] or [])
+        if pn is None:
+            return False
+        if pn.hex() in (self.settings["pn_legacy"] or []):
+            return True
+        v = self._pn_version(pn)
+        return v is not None and v < (1, 3, 0)
 
     def _legacy_stamp(self, msg):
         """Gives a message for the propagation node the older kind of propagation stamp (LXMF before 1.3 takes only
@@ -614,7 +632,8 @@ class Engine(People, Sharing):
                 "heard": self.store.stores(), "state": st,
                 "progress": float(getattr(self.router, "propagation_transfer_progress", 0) or 0) if getattr(self, "router", None) else 0,
                 "last_result": getattr(self.router, "propagation_transfer_last_result", None) if getattr(self, "router", None) else None,
-                "older_stamps": bool(now and now.hex() in (self.settings["pn_legacy"] or [])),     # the node takes only LXMF 1.2's kind
+                "older_stamps": bool(now) and self._pn_needs_legacy(),     # the node takes only LXMF 1.2's kind
+                "node_lxmf": ".".join(map(str, self._pn_version(now))) if now and self._pn_version(now) else None,
                 "refused_since_start": getattr(self, "pn_refusals", 0)}
 
     def set_propagation(self, node=None, auto=None, fallback=None, sync_every_min=None):

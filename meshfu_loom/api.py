@@ -7,7 +7,8 @@ Changes that Reticulum only reads at start (interfaces, routing for others, the 
 once and take effect with POST /api/restart; /api/status says when one is waiting."""
 import asyncio, base64, copy, hmac, json, os, sys, threading, time
 
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect, WebSocketException
+from starlette.requests import HTTPConnection
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
@@ -79,6 +80,20 @@ def create_app(engine, hub, token, plugins, restart):
             raise HTTPException(401, "Sign in with this node's token.")
 
     A = [Depends(auth)]
+
+    def plugin_auth(conn: HTTPConnection):
+        """Plugins' own routes: the token as for the rest of the API. A WebSocket from a browser cannot carry the
+        header, so there the token may come as ?token= instead."""
+        got = conn.headers.get("authorization", "")
+        given = got[7:].strip() if got.startswith("Bearer ") else ""
+        if not given and conn.scope.get("type") == "websocket":
+            given = conn.query_params.get("token", "")
+        if not (given and hmac.compare_digest(given, token)):
+            if conn.scope.get("type") == "websocket":
+                raise WebSocketException(code=4401, reason="Sign in with this node's token.")
+            raise HTTPException(401, "Sign in with this node's token.")
+
+    app.state.plugin_dependencies = [Depends(plugin_auth)]
 
     def pending():
         return [k for k in RESTART_KEYS if s[k] != started[k]]

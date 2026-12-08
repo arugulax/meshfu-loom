@@ -160,3 +160,14 @@ def test_remote_admin(net, tmp_path):
     a.http.put("/api/plugins/remote_admin/settings", json={"accept": False})
     r = b.http.post("/api/plugins/remote_admin/run", json={"dest": a.address, "command": "echo hello", "timeout": 10})
     assert r.status_code == 400 or not r.json()["executed"]
+
+
+def test_plugin_routes_need_the_token(net):
+    a = net("Alpha", server=True, transport=True, plugins=["remote_admin", "network_tools"])
+    import httpx
+    bare = httpx.Client(base_url=a.http.base_url, timeout=10)
+    for path in ("/api/plugins/remote_admin/settings", "/api/plugins/network_tools/status"):
+        assert bare.get(path).status_code == 401
+        assert a.http.get(path).status_code == 200
+    assert bare.post("/api/plugins/remote_admin/run", json={"dest": "ab" * 16, "command": "id"}).status_code == 401
+    assert bare.get("/api/plugin-panels/remote_admin").status_code == 200      # the panel page itself holds no data

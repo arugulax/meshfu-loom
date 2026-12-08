@@ -63,7 +63,8 @@ class PluginHost:
                 mod = importlib.import_module(mods[pid])
                 ctx = Context(self, pid)
                 handle = mod.setup(ctx)
-                app.include_router(ctx.router, prefix="/api/plugins/%s" % pid)
+                # every route of a plugin asks for the node's token, as the rest of the API does
+                app.include_router(ctx.router, prefix="/api/plugins/%s" % pid, dependencies=getattr(app.state, "plugin_dependencies", None))
                 self.loaded[pid] = (mod, ctx, handle)
             except Exception as e:
                 self.errors[pid] = str(e)[:300] or e.__class__.__name__

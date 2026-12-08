@@ -238,3 +238,38 @@ while True:
     finally:
         srv.terminate()
         srv.wait(10)
+
+
+@pytest.mark.skipif(not os.environ.get("LOOM_OLD_LXMD"), reason="set LOOM_OLD_LXMD to an lxmd from LXMF 1.2 to run this")
+def test_an_older_propagation_node_is_remembered(net, tmp_path):
+    """LXMF before 1.3 takes only the older kind of propagation stamp and throttles a sender that sends the new kind.
+    The first message is refused and sent again with the older kind; the node is remembered, so the next one goes
+    with the older kind at once."""
+    a = net("Alpha", server=True, transport=True)
+    lx, rn = tmp_path / "lxmd", tmp_path / "lxmd-rns"
+    lx.mkdir()
+    rn.mkdir()
+    (rn / "config").write_text("[reticulum]\n  enable_transport = No\n  share_instance = No\n  instance_name = oldlxmd\n[logging]\n  loglevel = 2\n"
+                               "[interfaces]\n  [[To hub]]\n    type = TCPClientInterface\n    enabled = yes\n    target_host = 127.0.0.1\n"
+                               "    target_port = %d\n" % net.hub_port)
+    (lx / "config").write_text("[propagation]\nenable_node = yes\nannounce_interval = 1\nannounce_at_start = yes\nautopeer = no\n"
+                               "propagation_stamp_cost_target = 13\n[lxmf]\ndisplay_name = Old store\nannounce_at_start = no\n[logging]\nloglevel = 4\n")
+    out = open(tmp_path / "lxmd.out", "w")
+    lxmd = subprocess.Popen([os.environ["LOOM_OLD_LXMD"], "--config", str(lx), "--rnsconfig", str(rn), "-p", "-v", "-v"], stdout=out, stderr=subprocess.STDOUT)
+    try:
+        b = net("Bravo")
+        assert wait(lambda: b.get("/api/propagation")["node"], 90), "the old propagation node was not chosen"
+        pn = b.get("/api/propagation")["node"]
+        c = net("Charlie")
+        assert wait(lambda: b.knows(c), 30)
+        b.post("/api/messages", {"peer": c.address, "text": "first", "method": "propagated"})
+        assert wait(lambda: b.messages(c.address)[-1]["state"] == "stored", 240), b.messages(c.address)[-1]
+        assert pn in b.get("/api/settings")["pn_legacy"]
+        st = b.get("/api/propagation")
+        assert st["older_stamps"] is True and st["refused_since_start"] == 1
+        b.post("/api/messages", {"peer": c.address, "text": "second", "method": "propagated"})
+        assert wait(lambda: b.messages(c.address)[-1]["state"] == "stored", 120), b.messages(c.address)[-1]
+        assert b.get("/api/propagation")["refused_since_start"] == 1     # no refusal (and no throttling) the second time
+    finally:
+        lxmd.terminate()
+        lxmd.wait(10)

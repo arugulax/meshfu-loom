@@ -11,6 +11,7 @@ DEFAULTS = {
     "announce_every_min": 30,       # 0 = only by hand
     "propagation_node": "",         # hex hash of the chosen propagation node, "" = none
     "propagation_auto": True,       # choose the nearest heard propagation node when none is chosen
+    "pn_legacy": [],                # propagation nodes that took only the older kind of stamp (learned, so no refusal next time)
     "propagation_fallback": True,   # a message that cannot be handed over directly goes to the propagation node
     "sync_every_min": 15,           # collect waiting messages from the propagation node; 0 = only by hand
     "active_identity": "",          # hex hash of the identity in use

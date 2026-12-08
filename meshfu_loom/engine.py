@@ -482,8 +482,31 @@ class Engine(People, Sharing):
         msg.register_failed_callback(self._failed)
         return msg
 
+    def _pn_needs_legacy(self):
+        pn = self.router.get_outbound_propagation_node()
+        return pn is not None and pn.hex() in (self.settings["pn_legacy"] or [])
+
+    def _legacy_stamp(self, msg):
+        """Gives a message for the propagation node the older kind of propagation stamp (LXMF before 1.3 takes only
+        that kind, and throttles a sender after a refusal, so a node known to need it gets it at once)."""
+        from LXMF import LXStamper
+        msg.packed = None
+        msg.pack()
+        cost = self.router.get_outbound_propagation_cost()
+        if cost is None:
+            raise LoomError("the propagation node's stamp cost is not known")
+        stamp, _ = LXStamper.generate_stamp(msg.transient_id, cost, expand_rounds=LXStamper.WORKBLOCK_EXPAND_ROUNDS_PN_LEGACY)
+        if not stamp:
+            raise LoomError("no stamp could be made")
+        msg.propagation_stamp, msg.propagation_stamp_valid, msg.defer_propagation_stamp = stamp, True, False
+        msg.packed = None
+        msg.pack()
+        msg.loom_legacy = True
+
     def _dispatch(self, row, old_hash=None):
         msg = self._build(row)
+        if msg.desired_method == self.LXMF.LXMessage.PROPAGATED and self._pn_needs_legacy():
+            self._legacy_stamp(msg)
         self.router.handle_outbound(msg)
         h = msg.hash.hex()
         with self.lock:
@@ -528,6 +551,11 @@ class Engine(People, Sharing):
             msg.delivery_attempts = 0
             if hasattr(msg, "next_delivery_attempt"):
                 del msg.next_delivery_attempt
+            if self._pn_needs_legacy():
+                try:
+                    self._legacy_stamp(msg)
+                except Exception as e:
+                    self.emit("log", {"level": "warning", "text": "older stamp: %s" % e})
             self.router.handle_outbound(msg)
 
     def _watch(self):
@@ -543,6 +571,10 @@ class Engine(People, Sharing):
                     continue                               # the fallback is about to take it
                 if st == "rejected" and msg.desired_method == LXMF.LXMessage.PROPAGATED and not getattr(msg, "loom_legacy", False):
                     msg.loom_legacy = True                 # once: the node may only take the older kind of stamp
+                    self.pn_refusals = getattr(self, "pn_refusals", 0) + 1
+                    pn = self.router.get_outbound_propagation_node()
+                    if pn is not None and pn.hex() not in (self.settings["pn_legacy"] or []):
+                        self.settings.update(pn_legacy=((self.settings["pn_legacy"] or []) + [pn.hex()])[-20:])
                     threading.Thread(target=self._legacy_retry, args=(h,), daemon=True).start()
                     continue
                 prog = round(float(getattr(msg, "progress", 0) or 0), 2)
@@ -559,23 +591,11 @@ class Engine(People, Sharing):
     def _legacy_retry(self, h):
         """A propagation node refused the message's stamp. Nodes on LXMF before 1.3 take only the older kind of
         propagation stamp (LXMF 1.3 nodes take both, for now): send the same message again with one of those."""
-        from LXMF import LXStamper
-        LXMF = self.LXMF
         row = self.store.message(h)
         try:
             msg = self._build(dict(row, extra=dict(row.get("extra") or {}, method_wanted="propagated")))
             msg.try_propagation_on_fail = False
-            msg.pack()
-            cost = self.router.get_outbound_propagation_cost()
-            if cost is None:
-                raise LoomError("the propagation node's stamp cost is not known")
-            stamp, _ = LXStamper.generate_stamp(msg.transient_id, cost, expand_rounds=LXStamper.WORKBLOCK_EXPAND_ROUNDS_PN_LEGACY)
-            if not stamp:
-                raise LoomError("no stamp could be made")
-            msg.propagation_stamp, msg.propagation_stamp_valid, msg.defer_propagation_stamp = stamp, True, False
-            msg.packed = None
-            msg.pack()
-            msg.loom_legacy = True
+            self._legacy_stamp(msg)
             self.router.handle_outbound(msg)
             with self.lock:
                 self.inflight[msg.hash.hex()] = msg
@@ -593,7 +613,9 @@ class Engine(People, Sharing):
                 "fallback": bool(self.settings["propagation_fallback"]), "sync_every_min": self.settings["sync_every_min"],
                 "heard": self.store.stores(), "state": st,
                 "progress": float(getattr(self.router, "propagation_transfer_progress", 0) or 0) if getattr(self, "router", None) else 0,
-                "last_result": getattr(self.router, "propagation_transfer_last_result", None) if getattr(self, "router", None) else None}
+                "last_result": getattr(self.router, "propagation_transfer_last_result", None) if getattr(self, "router", None) else None,
+                "older_stamps": bool(now and now.hex() in (self.settings["pn_legacy"] or [])),     # the node takes only LXMF 1.2's kind
+                "refused_since_start": getattr(self, "pn_refusals", 0)}
 
     def set_propagation(self, node=None, auto=None, fallback=None, sync_every_min=None):
         changes = {}

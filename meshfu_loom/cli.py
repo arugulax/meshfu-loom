@@ -60,8 +60,9 @@ def serve(a):
     if not a.token and not os.environ.get("LOOM_TOKEN"):
         print("MeshFu Loom %s at %s://%s:%d/  token: %s" % (VERSION, scheme, a.host, a.port, os.path.join(a.data, "api.token")), file=sys.stderr)
     import uvicorn
+    # an open WebSocket (MeshFu's events, a call's sound) must not hold a stop or a restart up: 5 s, then go
     uvicorn.run(app, host=a.host, port=a.port, log_level="warning", access_log=False,
-                ssl_certfile=a.cert, ssl_keyfile=a.key)
+                ssl_certfile=a.cert, ssl_keyfile=a.key, timeout_graceful_shutdown=5)
 
 
 def _import_identity(data, key_hex):

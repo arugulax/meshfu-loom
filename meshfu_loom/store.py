@@ -14,7 +14,11 @@ CREATE INDEX IF NOT EXISTS messages_peer ON messages(peer, t);
 CREATE INDEX IF NOT EXISTS messages_state ON messages(state);
 CREATE TABLE IF NOT EXISTS stores (
   hash TEXT PRIMARY KEY, name TEXT, hops INTEGER, via TEXT, last_t REAL);
+CREATE TABLE IF NOT EXISTS blocked (
+  address TEXT PRIMARY KEY, identity TEXT, name TEXT, reason TEXT, t REAL);
 """
+# columns added after the first release: (table, column, definition)
+ADDED = (("peers", "favorite", "INTEGER DEFAULT 0"), ("peers", "identity", "TEXT"), ("peers", "source", "TEXT"))
 MSG_COLS = ("hash", "peer", "dir", "t", "title", "content", "state", "method", "progress", "attempts", "last_try",
             "reply_to", "reply_quote", "reaction_to", "reaction", "files", "extra", "read")
 
@@ -27,6 +31,10 @@ class Store:
         with self.lock:
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.executescript(SCHEMA)
+            for table, col, definition in ADDED:
+                have = [r[1] for r in self.db.execute("PRAGMA table_info(%s)" % table)]
+                if col not in have:
+                    self.db.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, definition))
 
     def _all(self, sql, args=()):
         with self.lock:
@@ -41,26 +49,72 @@ class Store:
             return self.db.execute(sql, args)
 
     # ---- peers
-    def heard_peer(self, h, name, hops, via):
+    def heard_peer(self, h, name, hops, via, identity=None, announced=True):
         now = time.time()
         with self.lock:
             old = self._one("SELECT name FROM peers WHERE hash=?", (h,))
             if old:
-                self._run("UPDATE peers SET name=COALESCE(?, name), hops=?, via=?, last_t=?, announces=announces+1 WHERE hash=?",
-                          (name, hops, via, now, h))
+                self._run("UPDATE peers SET name=COALESCE(?, name), hops=COALESCE(?, hops), via=COALESCE(?, via), "
+                          "identity=COALESCE(?, identity), last_t=CASE WHEN ? THEN ? ELSE last_t END, "
+                          "announces=announces+? WHERE hash=?",
+                          (name, hops, via, identity, int(announced), now, int(announced), h))
             else:
-                self._run("INSERT INTO peers (hash, name, hops, via, first_t, last_t, announces) VALUES (?,?,?,?,?,?,1)",
-                          (h, name, hops, via, now, now))
+                self._run("INSERT INTO peers (hash, name, hops, via, identity, first_t, last_t, announces, source) "
+                          "VALUES (?,?,?,?,?,?,?,?,?)",
+                          (h, name, hops, via, identity, now, now if announced else None, int(announced),
+                           "announce" if announced else "added"))
         return self.peer(h)
+
+    def add_contact(self, h, name, identity):
+        """A peer added by hand (from a QR card or an address), before it was heard."""
+        with self.lock:
+            if self.peer(h):
+                self._run("UPDATE peers SET name=COALESCE(?, name), identity=COALESCE(?, identity), favorite=1 WHERE hash=?",
+                          (name, identity, h))
+            else:
+                self._run("INSERT INTO peers (hash, name, identity, first_t, announces, favorite, source) VALUES (?,?,?,?,0,1,'added')",
+                          (h, name, identity, time.time()))
+        return self.peer(h)
+
+    def set_favorite(self, h, on):
+        self._run("UPDATE peers SET favorite=? WHERE hash=?", (1 if on else 0, h))
+        return self.peer(h)
+
+    def forget_peer(self, h):
+        self._run("DELETE FROM peers WHERE hash=?", (h,))
 
     def peer(self, h):
         return self._one("SELECT * FROM peers WHERE hash=?", (h,))
 
-    def peers(self, q=None, limit=500):
+    def peers(self, q=None, favorites=False, limit=500):
+        sql, args = "SELECT * FROM peers WHERE hash NOT IN (SELECT address FROM blocked)", []
         if q:
             like = "%" + q.replace("%", "") + "%"
-            return self._all("SELECT * FROM peers WHERE name LIKE ? OR hash LIKE ? ORDER BY last_t DESC LIMIT ?", (like, like, limit))
-        return self._all("SELECT * FROM peers ORDER BY last_t DESC LIMIT ?", (limit,))
+            sql += " AND (name LIKE ? OR hash LIKE ?)"
+            args += [like, like]
+        if favorites:
+            sql += " AND favorite=1"
+        sql += " ORDER BY favorite DESC, COALESCE(last_t, first_t) DESC LIMIT ?"
+        return self._all(sql, tuple(args) + (min(int(limit), 2000),))
+
+    # ---- blocked people
+    def block(self, address, identity, name, reason):
+        self._run("INSERT INTO blocked (address, identity, name, reason, t) VALUES (?,?,?,?,?) ON CONFLICT(address) DO UPDATE SET "
+                  "identity=COALESCE(excluded.identity, identity), name=COALESCE(excluded.name, name), reason=excluded.reason",
+                  (address, identity, name, reason, time.time()))
+
+    def unblock(self, address):
+        row = self._one("SELECT * FROM blocked WHERE address=?", (address,))
+        self._run("DELETE FROM blocked WHERE address=?", (address,))
+        return row
+
+    def blocked(self, address=None):
+        if address:
+            return self._one("SELECT * FROM blocked WHERE address=?", (address,))
+        return self._all("SELECT * FROM blocked ORDER BY t DESC")
+
+    def blocked_identity(self, identity):
+        return self._one("SELECT * FROM blocked WHERE identity=?", (identity,))
 
     # ---- propagation nodes heard
     def heard_store(self, h, name, hops, via):

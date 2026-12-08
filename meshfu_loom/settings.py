@@ -14,6 +14,7 @@ DEFAULTS = {
     "propagation_fallback": True,   # a message that cannot be handed over directly goes to the propagation node
     "sync_every_min": 15,           # collect waiting messages from the propagation node; 0 = only by hand
     "active_identity": "",          # hex hash of the identity in use
+    "stamp_cost": 0,                # proof of work asked of unknown senders: 0 (off), 8, 12, 16 or 20
     "plugins": ["pages"],           # plugins switched on
     "loglevel": 2,
     "interfaces": [],               # [{"name", "type", "enabled", "origin", ...options}]

@@ -13,6 +13,7 @@ import base64, os, re, secrets, socket, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import interfaces as ifs
+from .people import People
 
 MAX_ATTEMPTS = 3                  # automatic tries of a failed message
 RESEND_WINDOW = 7 * 86400         # older failed messages are not tried again by themselves
@@ -48,7 +49,7 @@ class _Heard:
 
     def received_announce(self, destination_hash, announced_identity, app_data):
         try:
-            self.fn(destination_hash, app_data)
+            self.fn(destination_hash, announced_identity, app_data)
         except Exception as e:                       # never let a bad announce reach Reticulum's thread
             print("loom: announce not read: %s" % e)
 
@@ -67,7 +68,9 @@ def pick_hubs(candidates, want=2, timeout=4.0):
     return [dict(h, ms=int(dt * 1000)) for dt, h in found[:want]]
 
 
-class Engine:
+class Engine(People):
+    Error = LoomError
+
     def __init__(self, data_dir, settings, store, emit):
         self.dir, self.settings, self.store, self.emit = data_dir, settings, store, emit
         self.started_t = None
@@ -111,7 +114,10 @@ class Engine:
         idhex = self.identity.hash.hex()
         self.router = LXMF.LXMRouter(identity=self.identity, storagepath=os.path.join(self.dir, "lxmf", idhex),
                                      delivery_limit=RECEIVE_LIMIT_KB)
-        self.dest = self.router.register_delivery_identity(self.identity, display_name=self.settings["name"] or None)
+        self.dest = self.router.register_delivery_identity(self.identity, display_name=self.settings["name"] or None,
+                                                           stamp_cost=int(self.settings["stamp_cost"] or 0) or None)
+        self._apply_stamp_cost()
+        self._reapply_blocks()
         self.address = self.dest.hash.hex()
         self.router.register_delivery_callback(self._on_message)
         RNS.Transport.register_announce_handler(_Heard("lxmf.delivery", self._heard_peer))
@@ -231,23 +237,26 @@ class Engine:
         iface = RNS.Transport.next_hop_interface(dest_hash)
         return (hops if hops < RNS.Transport.PATHFINDER_M else None), (getattr(iface, "name", None) if iface else None)
 
-    def _heard_peer(self, dest_hash, app_data):
+    def _heard_peer(self, dest_hash, identity, app_data):
         h = dest_hash.hex()
         if h == self.address:
+            return
+        ident_hex = identity.hash.hex() if identity is not None else None
+        if self._is_blocked(h, ident_hex):
             return
         try:
             name = self.LXMF.display_name_from_app_data(app_data) if app_data else None
         except Exception:
             name = None
         hops, via = self._route(dest_hash)
-        row = self.store.heard_peer(h, (name or "")[:60] or None, hops, via)
+        row = self.store.heard_peer(h, (name or "")[:60] or None, hops, via, ident_hex)
         self.emit("peer", row)
         waiting = self.store.to_resend(h, MAX_ATTEMPTS, time.time() - RESEND_WINDOW) + \
             self.store._all("SELECT hash FROM messages WHERE peer=? AND state='waiting'", (h,))
         if waiting:
             threading.Timer(2.0, self._resend_all, args=([m["hash"] for m in waiting],)).start()
 
-    def _heard_store(self, dest_hash, app_data):
+    def _heard_store(self, dest_hash, identity, app_data):
         LXMF = self.LXMF
         try:
             if app_data and not LXMF.pn_announce_data_is_valid(app_data):
@@ -263,7 +272,7 @@ class Engine:
         try:
             LXMF = self.LXMF
             h, peer = msg.hash.hex(), msg.source_hash.hex()
-            if self.store.message(h):
+            if self.store.message(h) or self._is_blocked(peer):
                 return
             fields = msg.fields if isinstance(getattr(msg, "fields", None), dict) else {}
             text = msg.content.decode("utf-8", "replace") if isinstance(msg.content, bytes) else str(msg.content or "")
@@ -288,10 +297,12 @@ class Engine:
             extra = {"fields": sorted(int(k) for k in fields if isinstance(k, int))}
             if not getattr(msg, "signature_validated", True):
                 extra["unverified"] = True
+            if getattr(msg, "stamp_checked", False):
+                extra["stamp_valid"] = bool(getattr(msg, "stamp_valid", False))
             row["extra"] = extra
             hops, via = self._route(msg.source_hash)
             if not self.store.peer(peer):
-                self.store.heard_peer(peer, None, hops, via)
+                self.store.heard_peer(peer, None, hops, via, announced=False)
             saved = self.store.add_message(row)
             self.emit("message", saved)
             if self.plugins:
@@ -380,8 +391,10 @@ class Engine:
         if method not in (None, "direct", "opportunistic", "propagated"):
             raise LoomError("Unknown delivery method.")
         dest_hash = bytes.fromhex(peer)
-        bps = self.RNS.Transport.next_hop_interface_bitrate(dest_hash) if self.RNS.Transport.has_path(dest_hash) else None
-        if bps and bps < SLOW_BPS and total > SLOW_MAX and not force:
+        if self.store.blocked(peer):
+            raise LoomError("This address is blocked. Unblock it to write to it.")
+        bps = self.path_rate(dest_hash) if total > SLOW_MAX and not force else None
+        if bps and bps < SLOW_BPS:
             raise LoomError("The way to this peer is a slow radio link (%s bit/s): %s would take it over for about %d minutes. Send anyway?"
                             % (_kbps(bps), size_text(total), max(1, total * 8 // bps // 60)), code="slow_link", status=409)
         quote = None
@@ -441,7 +454,8 @@ class Engine:
             m = LXMF.LXMessage.DIRECT
         if m == LXMF.LXMessage.PROPAGATED and self.router.get_outbound_propagation_node() is None:
             raise LoomError("Choose a propagation node first.")
-        msg = LXMF.LXMessage(dest, self.dest, row.get("content") or "", row.get("title") or "", fields=fields or None, desired_method=m)
+        msg = LXMF.LXMessage(dest, self.dest, row.get("content") or "", row.get("title") or "", fields=fields or None, desired_method=m,
+                             include_ticket=bool(self.settings["stamp_cost"]))   # people written to may answer without a stamp
         msg.timestamp = float(row["t"])              # a retry keeps the first timestamp, so it is the same message
         msg.try_propagation_on_fail = bool(self.settings["propagation_fallback"]) and m != LXMF.LXMessage.PROPAGATED
         msg.register_failed_callback(self._failed)

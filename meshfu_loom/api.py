@@ -271,9 +271,66 @@ def create_app(engine, hub, token, plugins, restart):
 
     # ---- peers and messages ----------------------------------------------------------------------------------
     @app.get("/api/peers", dependencies=A)
-    def peers(q: str | None = None):
-        """LXMF peers heard, newest first; ?q= searches names and addresses."""
-        return {"peers": engine.store.peers(q)}
+    def peers(q: str | None = None, favorites: bool = False):
+        """LXMF peers heard or added, favorites first, then the latest heard; ?q= searches names and addresses,
+        ?favorites=1 lists favorites only. Each says its hops, interface, last heard, stamp cost and whether a ticket is held."""
+        return {"peers": engine.peers_view(q, favorites)}
+
+    @app.post("/api/peers", dependencies=A)
+    def add_peer(body: dict):
+        """Add a peer by hand: {"uri": "lxma://address:key" (an address card), an lxmf:// link or an address, "name"}."""
+        return engine.add_contact(body.get("uri") or body.get("address"), body.get("name"))
+
+    @app.put("/api/peers/{h}", dependencies=A)
+    def edit_peer(h: str, body: dict):
+        """Mark or unmark a favorite: {"favorite": true}."""
+        return engine.set_favorite(h, bool(body.get("favorite")))
+
+    @app.delete("/api/peers/{h}", dependencies=A)
+    def forget_peer(h: str):
+        """Forget a peer (it comes back when heard again; messages are kept)."""
+        engine.forget_peer(h)
+        return {"ok": True}
+
+    @app.get("/api/blocked", dependencies=A)
+    def blocked():
+        """People blocked."""
+        return {"blocked": engine.blocked()}
+
+    @app.post("/api/blocked", dependencies=A)
+    def block(body: dict):
+        """Block a person: {"address", "reason"}. Their messages, announces and paths are dropped."""
+        return engine.block(body.get("address"), body.get("reason"))
+
+    @app.delete("/api/blocked/{address}", dependencies=A)
+    def unblock(address: str):
+        """Unblock a person."""
+        return engine.unblock(address)
+
+    @app.get("/api/identity/card", dependencies=A)
+    def card():
+        """This node's address card (lxma://address:key) as text and as a QR code (SVG), to share with others."""
+        return engine.card()
+
+    @app.get("/api/stamps", dependencies=A)
+    def stamps():
+        """The proof of work asked of unknown senders."""
+        return engine.stamps()
+
+    @app.put("/api/stamps", dependencies=A)
+    def set_stamps(body: dict):
+        """Set the proof of work asked of unknown senders: {"cost": 0, 8, 12, 16 or 20}. Announced at once."""
+        return engine.set_stamp_cost(body.get("cost"))
+
+    @app.post("/api/paper", dependencies=A)
+    def paper(body: dict):
+        """A paper message: {"peer", "text", "title"} gives an encrypted lxm:// link and its QR code (SVG)."""
+        return engine.paper(body.get("peer"), body.get("text"), body.get("title"))
+
+    @app.post("/api/paper/read", dependencies=A)
+    def read_paper(body: dict):
+        """Take in a paper message: {"uri": "lxm://..."}."""
+        return engine.read_paper(body.get("uri"))
 
     @app.get("/api/conversations", dependencies=A)
     def conversations():

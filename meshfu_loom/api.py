@@ -411,6 +411,11 @@ def create_app(engine, hub, token, plugins, restart):
         """One line per peer messages were exchanged with."""
         return {"conversations": engine.store.conversations()}
 
+    @app.get("/api/outbound", dependencies=A)
+    def outbound():
+        """LXMF's outbound queue, for finding out why a message waits (read only)."""
+        return engine.outbound_queue()
+
     @app.get("/api/messages", dependencies=A)
     def messages(peer: str | None = None, before: float | None = None, limit: int = 100):
         """Messages, oldest first, optionally with one peer and before a time."""

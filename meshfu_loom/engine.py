@@ -482,6 +482,30 @@ class Engine(People, Sharing):
         msg.register_failed_callback(self._failed)
         return msg
 
+    def outbound_queue(self):
+        """LXMF's outbound queue as it stands, for finding why a message waits: each message's state, method, attempts,
+        whether LXMF holds it behind another on a slow path, and the state of the link it would use."""
+        LXMF, RNS, r = self.LXMF, self.RNS, self.router
+        names = {getattr(LXMF.LXMessage, k): k.lower() for k in ("GENERATING", "OUTBOUND", "SENDING", "SENT", "DELIVERED", "REJECTED", "CANCELLED", "FAILED")}
+        links = {RNS.Link.PENDING: "pending", RNS.Link.HANDSHAKE: "handshake", RNS.Link.ACTIVE: "active", RNS.Link.STALE: "stale", RNS.Link.CLOSED: "closed"}
+        out = []
+        for m in list(r.pending_outbound):
+            d = m.get_destination().hash
+            link = r.direct_links.get(d) or r.backchannel_links.get(d)
+            try:
+                held = bool(r.slow_path_held(m, d)) if m.method == LXMF.LXMessage.DIRECT else False
+            except Exception:
+                held = None
+            out.append({"hash": m.hash.hex() if m.hash else None, "to": d.hex(), "state": names.get(m.state, m.state),
+                        "method": _method(LXMF, m.method), "attempts": m.delivery_attempts, "max_attempts": r.attempt_limit(m),
+                        "next_attempt_in_s": round(m.next_delivery_attempt - time.time(), 1) if hasattr(m, "next_delivery_attempt") else None,
+                        "progress": round(float(m.progress or 0), 2), "held_behind_another": held, "slow_path": bool(r.slow_path(d)),
+                        "link": links.get(link.status, link.status) if link else None,
+                        "link_age_s": round(time.time() - link.activated_at, 1) if link and getattr(link, "activated_at", None) else None,
+                        "link_last_inbound_s": round(time.time() - link.last_inbound, 1) if link and getattr(link, "last_inbound", 0) else None,
+                        "resource": getattr(getattr(m, "resource_representation", None), "status", None)})
+        return {"queue": out, "round_trip_s": {o["to"]: round(r.destination_round_trip(bytes.fromhex(o["to"])), 1) for o in out}}
+
     def _pn_version(self, pn):
         """The LXMF version a propagation node announces (its metadata carries it), as a tuple, or None."""
         try:
@@ -560,10 +584,23 @@ class Engine(People, Sharing):
                 self.emit("log", {"level": "info", "text": "resend of %s: %s" % (h[:8], e)})
 
     def _failed(self, msg):
-        """LXMF gave up on a message. With a propagation node chosen, leave it there for the peer instead."""
-        LXMF = self.LXMF
+        """LXMF gave up on a message. With a propagation node chosen, leave it there for the peer instead.
+
+        LXMF calls this from inside its outbound processing, holding its processing lock, and handle_outbound waits
+        for that lock: handing the message back on this thread would wait for ever and stop every message after it.
+        So the hand-back runs on a thread of its own, once LXMF has let go."""
         if getattr(msg, "try_propagation_on_fail", False) and self.router.get_outbound_propagation_node() is not None:
             msg.try_propagation_on_fail = False
+            msg.loom_falling_back = True                   # _watch must not report it failed meanwhile
+            threading.Thread(target=self._fall_back, args=(msg,), daemon=True, name="loom-fallback").start()
+
+    def _fall_back(self, msg):
+        LXMF = self.LXMF
+        lock = self.router.outbound_processing_lock
+        t = time.time()
+        while lock.locked() and time.time() - t < 120:
+            time.sleep(0.05)
+        try:
             msg.desired_method = LXMF.LXMessage.PROPAGATED
             msg.packed = None
             msg.delivery_attempts = 0
@@ -575,6 +612,10 @@ class Engine(People, Sharing):
                 except Exception as e:
                     self.emit("log", {"level": "warning", "text": "older stamp: %s" % e})
             self.router.handle_outbound(msg)
+        except Exception as e:
+            self.emit("log", {"level": "warning", "text": "could not leave the message with the propagation node: %s" % e})
+        finally:
+            msg.loom_falling_back = False
 
     def _watch(self):
         """Follow messages on their way and report every change of state."""
@@ -585,7 +626,7 @@ class Engine(People, Sharing):
                 items = list(self.inflight.items())
             for h, msg in items:
                 st = _state(LXMF, msg)
-                if st == "failed" and getattr(msg, "try_propagation_on_fail", False):
+                if st == "failed" and (getattr(msg, "try_propagation_on_fail", False) or getattr(msg, "loom_falling_back", False)):
                     continue                               # the fallback is about to take it
                 if st == "rejected" and msg.desired_method == LXMF.LXMessage.PROPAGATED and not getattr(msg, "loom_legacy", False):
                     msg.loom_legacy = True                 # once: the node may only take the older kind of stamp

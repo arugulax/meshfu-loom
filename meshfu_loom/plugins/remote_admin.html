@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote administration</title>
+<style>
+  :root { --line:#d9dde3; --soft:#5b6472; --bg:#fff; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --line:#333a44; --soft:#9aa4b2; --bg:#16191e; } }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: .2em; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:.8em 1em; margin:0 0 1em; background:var(--bg); }
+  .soft { color:var(--soft); } .small { font-size:.85em; } .err { color:#c0392b; }
+  .warn { border-left:4px solid #b45309; background:rgba(180,83,9,.1); padding:.5em .8em; border-radius:4px; margin:.5em 0; }
+  .row { display:flex; gap:.5em; align-items:center; flex-wrap:wrap; margin:.3em 0; } .grow { flex:1; }
+  input, select, textarea { font:inherit; padding:.3em .45em; border:1px solid var(--line); border-radius:6px; }
+  textarea { width:100%; box-sizing:border-box; font-family: ui-monospace, monospace; font-size:.9em; }
+  button { font:inherit; padding:.3em .8em; border:1px solid var(--line); border-radius:6px; background:none; cursor:pointer; }
+  .primary { background:#2563eb; color:#fff; border-color:#2563eb; } .danger { color:#c0392b; }
+  pre { background:rgba(127,127,127,.12); padding:.6em; border-radius:6px; overflow:auto; max-height:40vh; font-size:.85em; white-space:pre-wrap; }
+  table { width:100%; border-collapse:collapse; font-size:.9em; } td, th { text-align:left; padding:.25em .4em; border-bottom:1px solid var(--line); vertical-align:top; }
+</style>
+</head>
+<body>
+<div class="card"><b>Run a command on another node</b>
+  <p class="small soft">The other node must accept commands from this node's identity: <code id="myid"></code>. Works with nodes running <code>rnx -l</code> or this plugin.</p>
+  <div class="row"><input id="dest" class="grow" placeholder="the node's address (rnx destination or a person's address)" maxlength="32"></div>
+  <div class="row"><input id="cmd" class="grow" placeholder="command, for example: uptime" maxlength="1000"><label class="small">wait <input id="tmo" type="number" value="30" min="1" max="300" style="width:4.5em"> s</label><button class="primary" id="run">Run</button></div>
+  <div id="out"></div>
+</div>
+<div class="card"><b>Let people run commands on this server</b>
+  <div class="row"><label><input type="checkbox" id="accept"> Accept commands from the people below</label><span id="acc" class="small soft"></span></div>
+  <div class="warn small">Anyone listed here can run programs on this server, as the user this node runs as, over the mesh. Add only people you trust with this server, and prefer “limited” with a short list of commands. Commands run without a shell (no pipes or “;”) and stop after <input id="maxt" type="number" min="5" max="600" style="width:4.5em"> seconds.</div>
+  <div id="allowed"></div>
+  <div class="row" style="margin-top:.6em"><b class="small">Add someone</b></div>
+  <div class="row"><input id="aid" class="grow" placeholder="their identity (32 hex digits; rnx -p shows it) or their address" maxlength="32"><input id="aname" placeholder="name" maxlength="60" style="width:10em">
+    <select id="alevel"><option value="limited">limited: only these commands</option><option value="admin">administrator: any command</option></select></div>
+  <div class="row" id="cmdsrow"><textarea id="acmds" rows="3" placeholder="one command per line, exactly as they will send it, for example:&#10;uptime&#10;df -h"></textarea></div>
+  <div class="row"><button id="add">Add</button><span id="msg" class="small soft"></span></div>
+</div>
+<div class="card"><b>Commands lately</b><div id="log"></div></div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const BASE = "../plugins/remote_admin/";
+async function api(method, path, body) {
+  const t = localStorage.getItem("loom-token") || "";
+  const r = await fetch(BASE + path, { method, headers: Object.assign({ "Content-Type": "application/json" }, t ? { Authorization: "Bearer " + t } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+}
+function draw(s) {
+  $("myid").textContent = s.my_identity; $("accept").checked = s.accept; $("maxt").value = s.max_timeout_s;
+  $("acc").textContent = s.accept ? (s.allowed.length ? "On: listening at " + s.rnx_destination : "On, but nobody is listed yet") : "Off";
+  $("allowed").innerHTML = s.allowed.length ? `<table><tr><th>Who</th><th>May run</th><th></th></tr>${s.allowed.map((a) => `<tr><td>${esc(a.name || "")} <code class="small">${esc(a.identity)}</code></td>
+    <td>${a.level === "admin" ? "<b>any command</b>" : a.commands.map((c) => `<code>${esc(c)}</code>`).join("<br>")}</td><td><button class="danger" data-rm="${esc(a.identity)}">Remove</button></td></tr>`).join("")}</table>` : '<p class="small soft">Nobody.</p>';
+  $("allowed").querySelectorAll("[data-rm]").forEach((b) => b.onclick = async () => draw(await api("DELETE", "allowed/" + b.dataset.rm)));
+}
+async function load() { draw(await api("GET", "settings")); const { log } = await api("GET", "log");
+  $("log").innerHTML = log.length ? `<table><tr><th>When</th><th></th><th>Who / where</th><th>Command</th><th>Outcome</th></tr>${log.map((l) => `<tr><td>${new Date(l.t * 1000).toLocaleTimeString()}</td><td>${l.dir === "in" ? "here" : "sent"}</td>
+    <td>${esc(l.name || "")} <code class="small">${esc((l.identity || l.dest || "").slice(0, 12))}</code></td><td><code>${esc(l.command || "")}</code></td><td>${esc(l.text)}</td></tr>`).join("")}</table>` : '<p class="small soft">None yet.</p>'; }
+$("alevel").onchange = () => { $("cmdsrow").style.display = $("alevel").value === "admin" ? "none" : ""; };
+$("accept").onchange = async () => {
+  if ($("accept").checked && !confirm("Accept commands from the people listed? They can then run programs on this server over the mesh.")) { $("accept").checked = false; return; }
+  draw(await api("PUT", "settings", { accept: $("accept").checked }));
+};
+$("maxt").onchange = async () => draw(await api("PUT", "settings", { max_timeout_s: +$("maxt").value }));
+$("add").onclick = async () => {
+  const v = $("aid").value.trim().toLowerCase(), level = $("alevel").value;
+  const commands = $("acmds").value.split("\n").map((x) => x.trim()).filter(Boolean);
+  const warn = level === "admin" ? "Give this person ANY command on this server? They could read its files, change its settings, or stop it." : "Let this person run these commands on this server?\n\n" + commands.join("\n");
+  if (!confirm(warn)) return;
+  try { draw(await api("POST", "allowed", { id: v, name: $("aname").value, level, commands })); $("aid").value = $("aname").value = $("acmds").value = ""; $("msg").textContent = "Added."; }
+  catch (e) { $("msg").textContent = e.message; }
+};
+$("run").onclick = async () => {
+  const c = $("cmd").value.trim(); if (!c) return;
+  $("out").innerHTML = '<p class="small soft">Running… (a slow link can take a minute)</p>';
+  try { const r = await api("POST", "run", { dest: $("dest").value.trim().toLowerCase(), command: c, timeout: +$("tmo").value });
+    $("out").innerHTML = `<p class="small">${r.executed ? "Exit code " + esc(r.exit) : "Not run"}</p>${r.stdout ? `<pre>${esc(r.stdout)}${r.stdout_cut ? "\n…(cut)" : ""}</pre>` : ""}${r.stderr ? `<pre class="err">${esc(r.stderr)}</pre>` : ""}`; }
+  catch (e) { $("out").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  load();
+};
+$("alevel").onchange();
+load().catch((e) => { document.body.innerHTML = '<p class="err">' + esc(e.message) + "</p>"; });
+</script>
+</body>
+</html>

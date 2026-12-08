@@ -118,3 +118,26 @@ def valid_location(d):
                 raise ValueError("%s is out of range." % k)
             out[k] = v
     return out
+
+
+# Meshtastic's position precision: the number of leading bits of the 1e-7 degree coordinates kept (32: exact).
+PRECISIONS = (32, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10)
+PRECISION_M = {32: 0, 19: 45, 18: 91, 17: 182, 16: 364, 15: 729, 14: 1458, 13: 2915, 12: 5830, 11: 11660, 10: 23320}
+
+
+def _blur(deg, bits):
+    u = round(deg * 1e7) & 0xFFFFFFFF
+    u = (u & ((0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF)) + (1 << (31 - bits))     # the middle of the square, as Meshtastic does
+    u &= 0xFFFFFFFF
+    return (u - (1 << 32) if u >= 1 << 31 else u) / 1e7
+
+
+def blur(location, bits):
+    """The location as precise as `bits` allows, the way Meshtastic shares it on a channel set to that precision.
+    Altitude, speed and bearing go too when it is not exact, and the accuracy says how far off it can be."""
+    bits = int(bits)
+    if bits not in PRECISIONS:
+        raise ValueError("The precision is one of %s." % ", ".join(map(str, PRECISIONS)))
+    if bits == 32:
+        return dict(location)
+    return {"lat": _blur(location["lat"], bits), "lon": _blur(location["lon"], bits), "accuracy": PRECISION_M[bits], "t": location.get("t")}

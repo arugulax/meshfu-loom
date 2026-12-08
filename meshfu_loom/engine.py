@@ -454,10 +454,9 @@ class Engine(People, Sharing):
         if atts:
             fields[LXMF.FIELD_FILE_ATTACHMENTS] = atts
         ex = row.get("extra") or {}
-        if ex.get("telemetry") or (self.settings["telemetry_with_messages"] and not ex.get("control")):
-            packed = self._telemetry_packed()
-            if packed:
-                fields[LXMF.FIELD_TELEMETRY] = packed
+        packed = self._telemetry_for(row["peer"], row.get("grp"), ex)
+        if packed:
+            fields[LXMF.FIELD_TELEMETRY] = packed
         if ex.get("commands"):
             fields[LXMF.FIELD_COMMANDS] = [{int(k): v for k, v in c.items()} for c in ex["commands"]]
         if row.get("grp") and ex.get("group"):

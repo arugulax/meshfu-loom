@@ -66,7 +66,7 @@
     </section>
     <section data-pane="peers" class="hidden"><div class="card">
       <div class="row"><b class="grow">People</b><input id="peerq" placeholder="Search"><label class="small"><input type="checkbox" id="peerfav"> favourites</label><button id="addpeer">Add by card or address</button><button id="mycardb">My address card</button><button id="announce">Announce me</button></div>
-      <div id="mycard"></div><table><thead><tr><th></th><th>Name</th><th>Address</th><th>Hops</th><th>Through</th><th>Last heard</th><th title="Work their node asks of senders">Stamp</th><th>Position</th><th></th></tr></thead><tbody id="peers"></tbody></table>
+      <div id="mycard"></div><table><thead><tr><th></th><th>Name</th><th>Address</th><th>Hops</th><th>Through</th><th>Last heard</th><th title="Work their node asks of senders">Stamp</th><th>Position</th><th title="What this node's location looks like to them">My location</th><th></th></tr></thead><tbody id="peers"></tbody></table>
     </div><div class="card"><b>Blocked</b><p class="small soft">Their messages, announces and paths are dropped. On a node that routes for others, that also stops routing for them.</p><div id="blocked"></div></div>
       <div class="card"><b>Read a paper message</b><p class="small soft">Paste an lxm:// link, or scan its QR code where this browser can.</p>
         <div class="row"><input id="paperin" class="grow" placeholder="lxm://…"><button id="paperscan" class="hidden">Scan</button><button id="paperread">Read</button></div><video id="papercam" class="hidden" style="max-width:100%" playsinline></video><p id="paperout" class="small"></p></div>
@@ -93,11 +93,13 @@
         <label for="sann">Announce every (minutes)</label><input id="sann" type="number" min="0" max="1440">
         <label for="spub">Join the public network</label><input id="spub" type="checkbox">
         <label for="stra">Route for others (transport)</label><input id="stra" type="checkbox">
+        <label for="spipe">Allow pipe interfaces (they start programs)</label><input id="spipe" type="checkbox">
         <label for="sstamp">Work asked of unknown senders</label><select id="sstamp"><option value="0">none</option><option value="8">a little (stamp 8)</option><option value="12">some (12)</option><option value="16">a lot (16)</option><option value="20">very much (20)</option></select>
         <span></span><div class="row"><button class="primary" id="ssave">Save</button><span id="ssaved" class="small soft"></span></div>
-      </div><p class="small soft">Joining the public network and routing for others take effect after a restart.</p></div>
-      <div class="card"><b>This node's location</b><p class="small soft">Shared in Sideband's format: people it allows see this node on their map.</p>
-        <div class="form"><label for="llat">Latitude</label><input id="llat" placeholder="e.g. 44.26"><label for="llon">Longitude</label><input id="llon" placeholder="e.g. -72.58">
+      </div><p class="small soft">Joining the public network, routing for others and pipe interfaces take effect after a restart.</p></div>
+      <div class="card"><b>This node's location</b><p class="small soft">Shared in Sideband's format: people it allows see this node on their map. Nothing is shared while the switch is off. Each person (under People) and each group can have its own setting, as Meshtastic channels and MeshCore contacts do.</p>
+        <div class="form"><label for="lshare">Share this node's location</label><input type="checkbox" id="lshare"><label for="llat">Latitude</label><input id="llat" placeholder="e.g. 44.26"><label for="llon">Longitude</label><input id="llon" placeholder="e.g. -72.58">
+        <label for="lprec">Precision for people with no setting of their own</label><select id="lprec"></select>
         <label for="lans">Answer location requests from</label><select id="lans"><option value="nobody">nobody</option><option value="favorites">favourites</option><option value="anyone">anyone</option></select>
         <label for="lwith">Send it with every message</label><input type="checkbox" id="lwith"></div>
         <div class="row" style="margin-top:.5em"><button id="lsave">Save</button><button id="lhere">Use this device's location</button><button id="lclear">Clear</button><span id="lmsg" class="small soft"></span></div></div>
@@ -111,10 +113,13 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 let TOKEN = localStorage.getItem("loom-token") || "";
+let STATUS_PIPE = false;
 let ME = null, TYPES = null, CUR = null, REPLY = null, STATUS = null, POS = {};
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ago = (t) => { if (!t) return ""; const s = Date.now() / 1000 - t; return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : new Date(t * 1000).toLocaleDateString(); };
 const bytes = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB";
+const PRECS = [[32, "exact"], [19, "within 45 m"], [18, "within 90 m"], [17, "within 180 m"], [16, "within 360 m"], [15, "within 730 m"], [14, "within 1.5 km"], [13, "within 3 km"], [12, "within 6 km"], [11, "within 12 km"], [10, "within 23 km"]];
+const precOpts = (cur, first) => first.map(([v, t]) => `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${t}</option>`).join("") + PRECS.map(([b, t]) => `<option value="${b}" ${String(cur) === String(b) ? "selected" : ""}>${t}</option>`).join("");
 const short = (h) => h ? h.slice(0, 8) + "…" + h.slice(-4) : "";
 
 async function api(method, path, body) {
@@ -203,7 +208,9 @@ async function loadChat() {
 async function loadGroup() {
   const gid = CUR.slice(2), g = (await api("GET", "/api/groups")).groups.find((x) => x.id === gid);
   const { messages } = await api("GET", `/api/groups/${gid}/messages`);
-  $("chathead").innerHTML = `<b class="grow">👥 ${esc(g?.name || "Group")}</b><span class="small soft">${(g?.members || []).map(short).join(", ")}</span>`;
+  $("chathead").innerHTML = `<b class="grow">👥 ${esc(g?.name || "Group")}</b><span class="small soft">${(g?.members || []).map(short).join(", ")}</span>
+    <label class="small">my location here <select id="gloc">${precOpts(g?.loc_share || 0, [[0, "not sent"]])}</select></label>`;
+  $("gloc").onchange = async () => { try { await api("PUT", "/api/groups/" + gid, { location: +$("gloc").value }); } catch (e) { alert(e.message); } };
   showMessages(messages, true);
 }
 function voice(f) { return f.kind === "audio" ? (f.name.endsWith(".ogg") ? `<div>🎤 <a href="#" data-play="${f.id}">play voice note</a> (${bytes(f.size)})</div>` : `<div>🎤 voice note in Codec2 (${bytes(f.size)}): <a href="#" data-f="${f.id}" data-n="${esc(f.name)}">download</a></div>`) : null; }
@@ -249,8 +256,9 @@ async function loadPeers() {
   const q = new URLSearchParams(); if ($("peerq").value) q.set("q", $("peerq").value); if ($("peerfav").checked) q.set("favorites", "1");
   const [{ peers }, { positions }] = await Promise.all([api("GET", "/api/peers?" + q), api("GET", "/api/positions")]);
   POS = Object.fromEntries(positions.map((x) => [x.address, x]));
-  $("peers").innerHTML = peers.map((p) => `<tr><td><a href="#" data-fav="${p.hash}" data-on="${p.favorite ? 0 : 1}" title="${p.favorite ? "Remove from" : "Add to"} favourites" style="text-decoration:none">${p.favorite ? "★" : "☆"}</a></td><td>${esc(p.name || "")}${p.source === "added" && !p.last_t ? ' <span class="small soft">(added, not heard yet)</span>' : ""}</td><td><code>${p.hash}</code></td><td>${p.hops ?? ""}</td><td class="small">${esc(p.via || "")}</td><td class="small">${ago(p.last_t)}</td><td class="small">${p.stamp_cost ? p.stamp_cost + (p.ticket ? " (ticket)" : "") : ""}</td><td class="small nowrap">${POS[p.hash] ? `<a href="https://www.openstreetmap.org/?mlat=${POS[p.hash].lat}&mlon=${POS[p.hash].lon}#map=14/${POS[p.hash].lat}/${POS[p.hash].lon}" target="_blank" rel="noopener">${POS[p.hash].lat.toFixed(4)}, ${POS[p.hash].lon.toFixed(4)}</a> ${ago(POS[p.hash].t)}` : ""} <a href="#" data-ask="${p.hash}" title="Ask for their location">📍</a></td><td class="nowrap"><button data-p="${p.hash}">Message</button> <button data-block="${p.hash}" title="Block">⛔</button></td></tr>`).join("") || '<tr><td colspan="9" class="soft">Nobody yet. People appear when their nodes announce, or add one by their address card.</td></tr>';
+  $("peers").innerHTML = peers.map((p) => `<tr><td><a href="#" data-fav="${p.hash}" data-on="${p.favorite ? 0 : 1}" title="${p.favorite ? "Remove from" : "Add to"} favourites" style="text-decoration:none">${p.favorite ? "★" : "☆"}</a></td><td>${esc(p.name || "")}${p.source === "added" && !p.last_t ? ' <span class="small soft">(added, not heard yet)</span>' : ""}</td><td><code>${p.hash}</code></td><td>${p.hops ?? ""}</td><td class="small">${esc(p.via || "")}</td><td class="small">${ago(p.last_t)}</td><td class="small">${p.stamp_cost ? p.stamp_cost + (p.ticket ? " (ticket)" : "") : ""}</td><td class="small nowrap">${POS[p.hash] ? `<a href="https://www.openstreetmap.org/?mlat=${POS[p.hash].lat}&mlon=${POS[p.hash].lon}#map=14/${POS[p.hash].lat}/${POS[p.hash].lon}" target="_blank" rel="noopener">${POS[p.hash].lat.toFixed(4)}, ${POS[p.hash].lon.toFixed(4)}</a> ${ago(POS[p.hash].t)}` : ""} <a href="#" data-ask="${p.hash}" title="Ask for their location">📍</a></td><td><select class="small" data-loc="${p.hash}" aria-label="My location for them">${precOpts(p.loc_share ?? "", [["", "default"], [0, "never"]])}</select></td><td class="nowrap"><button data-p="${p.hash}">Message</button> <button data-block="${p.hash}" title="Block">⛔</button></td></tr>`).join("") || '<tr><td colspan="10" class="soft">Nobody yet. People appear when their nodes announce, or add one by their address card.</td></tr>';
   $("peers").querySelectorAll("[data-p]").forEach((b) => b.onclick = () => openChat(b.dataset.p));
+  $("peers").querySelectorAll("[data-loc]").forEach((x) => x.onchange = async () => { try { await api("PUT", "/api/peers/" + x.dataset.loc, { location: x.value === "" ? null : +x.value }); } catch (e) { alert(e.message); loadPeers(); } });
   $("peers").querySelectorAll("[data-ask]").forEach((a) => a.onclick = async (e) => { e.preventDefault(); try { await api("POST", "/api/telemetry/request", { peer: a.dataset.ask }); a.textContent = "asked"; } catch (x) { alert(x.message); } });
   $("peers").querySelectorAll("[data-fav]").forEach((a) => a.onclick = async (e) => { e.preventDefault(); await api("PUT", "/api/peers/" + a.dataset.fav, { favorite: a.dataset.on === "1" }); loadPeers(); });
   $("peers").querySelectorAll("[data-block]").forEach((b) => b.onclick = async () => { const why = prompt("Block this person? Their messages and announces will be dropped. Reason (optional):"); if (why === null) return; await api("POST", "/api/blocked", { address: b.dataset.block, reason: why }); loadPeers(); });
@@ -320,7 +328,7 @@ function editForm(iface, ask) {
     if (f.kind === "serial") return `<input id="${id}" value="${esc(v)}" list="serials">`;
     return `<input id="${id}" type="${f.kind === "secret" ? "password" : "text"}" value="${esc(Array.isArray(v) ? v.join(", ") : v)}">`; };
   const rows = (fs) => fs.map((f) => `<label for="f_${f.key}">${esc(f.label)}${f.required ? " *" : ""}</label>${input(f)}${f.help ? `<span class="help small soft">${esc(f.help)}</span>` : ""}`).join("");
-  $("iedit").innerHTML = `<p class="small soft">${esc(t.help)}</p><div class="form"><label for="f_name">Name *</label><input id="f_name" value="${esc(iface.name)}">${rows(fields)}</div>
+  $("iedit").innerHTML = `<p class="small soft">${esc(t.help)}</p>${t.dangerous ? '<p class="small bad">Warning: this starts a program on this computer. Use only a program you trust.</p>' : ""}<div class="form"><label for="f_name">Name *</label><input id="f_name" value="${esc(iface.name)}">${rows(fields)}</div>
     <details><summary class="small">More settings</summary><div class="form">${rows(adv)}</div></details>
     <datalist id="serials"></datalist><div class="row" style="margin-top:.6em"><button class="primary" id="isave">Add</button><button id="icancel">Cancel</button></div>`;
   api("GET", "/api/ports").then((d) => $("serials").innerHTML = d.ports.map((p) => `<option value="${esc(p.port)}">${esc(p.description)}</option>`).join("")).catch(() => {});
@@ -371,9 +379,10 @@ $("rinfo").onclick = async () => {
 async function loadSettings() {
   const s = await api("GET", "/api/settings");
   $("sname").value = s.name; $("sann").value = s.announce_every_min; $("spub").checked = s.public; $("stra").checked = s.transport;
-  $("sstamp").value = String(s.stamp_cost || 0);
+  $("sstamp").value = String(s.stamp_cost || 0); $("spipe").checked = STATUS_PIPE = !!s.allow_pipe_interface;
   const L = await api("GET", "/api/location");
-  $("llat").value = L.location ? L.location.lat : ""; $("llon").value = L.location ? L.location.lon : ""; $("lans").value = L.answer; $("lwith").checked = L.with_messages;
+  $("llat").value = L.location ? L.location.lat : ""; $("llon").value = L.location ? L.location.lon : ""; $("lans").value = L.answer; $("lwith").checked = L.with_messages; $("lshare").checked = L.share; $("lprec").innerHTML = precOpts(L.precision, []);
+  $("lshare").onchange = () => { if ($("lshare").checked && !confirm("Share this node's location? People allowed below can then see where it is. If it is at home, that is where you live.")) $("lshare").checked = false; };
   const p = await api("GET", "/api/propagation");
   $("prop").innerHTML = `<p class="small soft">A propagation node keeps messages for people who are not reachable, until they collect them.</p>
     <div class="form"><label for="pnode">Node in use</label><select id="pnode"><option value="">none</option>${p.heard.map((n) => `<option value="${n.hash}" ${n.hash === p.node ? "selected" : ""}>${esc(n.name || short(n.hash))}${n.hops != null ? " · " + n.hops + " hops" : ""}</option>`).join("")}${p.node && !p.heard.some((n) => n.hash === p.node) ? `<option value="${p.node}" selected>${short(p.node)}</option>` : ""}</select>
@@ -396,12 +405,14 @@ async function loadSettings() {
 }
 $("lsave").onclick = async () => {
   const loc = $("llat").value && $("llon").value ? { lat: +$("llat").value, lon: +$("llon").value } : null;
-  try { await api("PUT", "/api/location", Object.assign(loc ? { location: loc } : {}, { answer: $("lans").value, with_messages: $("lwith").checked })); $("lmsg").textContent = "Saved."; } catch (e) { $("lmsg").textContent = e.message; }
+  try { await api("PUT", "/api/location", Object.assign(loc ? { location: loc } : {}, { share: $("lshare").checked, precision: +$("lprec").value, answer: $("lans").value, with_messages: $("lwith").checked })); $("lmsg").textContent = "Saved."; } catch (e) { $("lmsg").textContent = e.message; }
 };
 $("lclear").onclick = async () => { await api("PUT", "/api/location", { location: null }); $("llat").value = $("llon").value = ""; $("lmsg").textContent = "Cleared."; };
 $("lhere").onclick = () => { if (!navigator.geolocation) { $("lmsg").textContent = "This browser cannot tell."; return; } navigator.geolocation.getCurrentPosition((p) => { $("llat").value = p.coords.latitude.toFixed(6); $("llon").value = p.coords.longitude.toFixed(6); $("lmsg").textContent = "Filled in; Save to use it."; }, (e) => { $("lmsg").textContent = e.message + (location.protocol !== "https:" ? " (browsers give a location only over https)" : ""); }); };
 $("ssave").onclick = async () => {
-  const r = await api("PUT", "/api/settings", { name: $("sname").value, announce_every_min: +$("sann").value, public: $("spub").checked, transport: $("stra").checked });
+  if ($("spipe").checked && !STATUS_PIPE && !confirm("Allow pipe interfaces? A pipe interface starts a program on this computer, as the user this node runs as. Anyone who can sign in here as an administrator could then run programs on it.")) $("spipe").checked = false;
+  const r = await api("PUT", "/api/settings", { name: $("sname").value, announce_every_min: +$("sann").value, public: $("spub").checked, transport: $("stra").checked, allow_pipe_interface: $("spipe").checked });
+  STATUS_PIPE = !!r.allow_pipe_interface; TYPES = await api("GET", "/api/interfaces/types");
   await api("PUT", "/api/stamps", { cost: +$("sstamp").value });
   ME.name = r.name; showMe(); $("ssaved").textContent = r.pending_restart.length ? "Saved; restart under Interfaces to apply." : "Saved.";
 };

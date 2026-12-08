@@ -13,11 +13,12 @@ MAX_MEMBERS = 50
 class Sharing:
     # ---- this node's location ----------------------------------------------------------------------------------
     def location(self):
-        return {"location": self.settings["location"], "answer": self.settings["telemetry_answer"],
+        return {"share": bool(self.settings["share_location"]), "location": self.settings["location"], "answer": self.settings["telemetry_answer"],
+                "precision": self.settings["location_precision"], "precisions": [{"bits": b, "meters": tm.PRECISION_M[b]} for b in tm.PRECISIONS],
                 "with_messages": bool(self.settings["telemetry_with_messages"]), "answer_choices": list(ANSWER)}
 
     def set_location(self, body):
-        """{"location": {lat, lon, alt, speed, bearing, accuracy} or null, "answer", "with_messages"}. MeshFu sets the
+        """{"share": the on/off switch, "location": {lat, lon, alt, speed, bearing, accuracy} or null, "answer", "with_messages"}. MeshFu sets the
         location from its own location service; a node on its own takes one typed in."""
         ch = {}
         if "location" in body:
@@ -30,18 +31,68 @@ class Sharing:
             if body["answer"] not in ANSWER:
                 raise self.Error("Answer requests from %s." % " / ".join(ANSWER))
             ch["telemetry_answer"] = body["answer"]
+        if "precision" in body:
+            if body["precision"] not in tm.PRECISIONS:
+                raise self.Error("The precision is one of %s." % ", ".join(map(str, tm.PRECISIONS)))
+            ch["location_precision"] = int(body["precision"])
+        if "share" in body:
+            ch["share_location"] = bool(body["share"])
         if "with_messages" in body:
             ch["telemetry_with_messages"] = bool(body["with_messages"])
         if ch:
             self.settings.update(**ch)
         return self.location()
 
-    def _telemetry_packed(self):
+    def _telemetry_packed(self, bits=32):
+        if not self.settings["share_location"] or not bits:
+            return None
         loc = self.settings["location"]
-        return tm.pack(location=loc) if loc else None
+        return tm.pack(location=tm.blur(loc, bits)) if loc else None
+
+    def _person_share(self, peer):
+        """A person's own setting: None (the default applies), 0 (never) or precision bits."""
+        return (self.store.peer(peer) or {}).get("loc_share")
+
+    def _precision(self, peer):
+        per = self._person_share(peer)
+        return per if per else self.settings["location_precision"]
+
+    def _telemetry_for(self, peer, grp, ex):
+        """What this node's location looks like in a message to `peer`: a group's own precision for its messages
+        (as a Meshtastic channel has), else the person's, else the default; None when it is not to be sent."""
+        if not self.settings["share_location"] or ex.get("control") and not ex.get("telemetry"):
+            return None
+        if grp:
+            g = self.store.group(grp) or {}
+            return self._telemetry_packed(g.get("loc_share") or 0)
+        if ex.get("telemetry"):                       # sent on purpose, or an answer already allowed
+            return None if self._person_share(peer) == 0 else self._telemetry_packed(self._precision(peer))
+        if self.settings["telemetry_with_messages"] and self._may_answer(peer):
+            return self._telemetry_packed(self._precision(peer))
+        return None
+
+    def set_person_share(self, peer, bits):
+        peer = self._address(peer)
+        bits = None if bits is None else int(bits)
+        if bits not in (None, 0) and bits not in tm.PRECISIONS:
+            raise self.Error("Location for this person: default, never (0) or a precision of %s." % ", ".join(map(str, tm.PRECISIONS)))
+        if not self.store.peer(peer):
+            raise self.Error("Unknown person.", status=404)
+        return self.store.set_loc_share(peer, bits)
+
+    def set_group_share(self, gid, bits):
+        g = self._group(gid)
+        bits = int(bits or 0)
+        if bits not in (None, 0) and bits not in tm.PRECISIONS:
+            raise self.Error("Location in this group: off (0) or a precision of %s." % ", ".join(map(str, tm.PRECISIONS)))
+        return self.store.set_group_loc_share(g["id"], bits or None)
 
     def send_telemetry(self, peer):
         """Send this node's location to a peer now."""
+        if not self.settings["share_location"]:
+            raise self.Error("Location sharing is switched off.")
+        if self._person_share(peer) == 0:
+            raise self.Error("Location is never shared with this person (their own setting).")
         if not self.settings["location"]:
             raise self.Error("This node has no location to share. Set one first.")
         return self.send(peer, telemetry=True, method="opportunistic")
@@ -51,6 +102,11 @@ class Sharing:
         return self.send(peer, commands=[{tm.CMD_TELEMETRY_REQUEST: 0}], method="opportunistic")
 
     def _may_answer(self, peer):
+        if not self.settings["share_location"]:
+            return False
+        per = self._person_share(peer)
+        if per is not None:
+            return per > 0
         who = self.settings["telemetry_answer"]
         if who == "anyone":
             return True

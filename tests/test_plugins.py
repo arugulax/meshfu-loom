@@ -122,3 +122,41 @@ def test_monitoring_and_bots(net):
     assert wait(lambda: any(m["content"].startswith("Bravo is out.") for m in a.messages(b.address)), 60)
     time.sleep(10)
     assert len([m for m in a.messages(b.address) if m["dir"] == "in"]) <= 3        # hours answer, pong, Bravo's away: no more
+
+
+def test_remote_admin(net, tmp_path):
+    import os, subprocess, sys
+    a = net("Alpha", server=True, transport=True, plugins=["remote_admin"])
+    b = net("Bravo", plugins=["remote_admin"])
+    s = a.get("/api/plugins/remote_admin/settings")
+    assert s["accept"] is False and s["allowed"] == []                         # off at first
+    assert wait(lambda: a.knows(b) and b.knows(a))
+    assert a.http.post("/api/plugins/remote_admin/allowed", json={"id": b.address, "level": "limited"}).status_code == 400
+    s = a.post("/api/plugins/remote_admin/allowed", {"id": b.address, "level": "limited", "commands": ["echo hello"]}).json()
+    b_ident = b.get("/api/plugins/remote_admin/settings")["my_identity"]
+    assert s["allowed"][0]["identity"] == b_ident and s["allowed"][0]["name"] == "Bravo"
+    # not accepting yet: nothing runs
+    r = b.http.post("/api/plugins/remote_admin/run", json={"dest": a.address, "command": "echo hello", "timeout": 10})
+    assert r.status_code == 400 or not r.json()["executed"]
+    a.http.put("/api/plugins/remote_admin/settings", json={"accept": True})
+    r = b.post("/api/plugins/remote_admin/run", {"dest": a.address, "command": "echo hello", "timeout": 10}).json()
+    assert r["executed"] and r["exit"] == 0 and r["stdout"] == "hello\n"
+    r = b.post("/api/plugins/remote_admin/run", {"dest": a.address, "command": "id", "timeout": 10}).json()
+    assert not r["executed"] and "not allowed" in r["stderr"]
+    log = a.get("/api/plugins/remote_admin/log")["log"]
+    assert log[0]["command"] == "id" and log[0]["ran"] is False and log[1]["ran"] is True
+    # the rnx tool that comes with Reticulum, as an administrator
+    cfg = tmp_path / "rnx"
+    cfg.mkdir()
+    (cfg / "config").write_text("[reticulum]\n  enable_transport = No\n  share_instance = No\n[logging]\n  loglevel = 2\n[interfaces]\n"
+                                "  [[Hub]]\n    type = TCPClientInterface\n    enabled = yes\n    target_host = 127.0.0.1\n    target_port = %d\n" % net.hub_port)
+    rnx = os.path.join(os.path.dirname(sys.executable), "rnx")
+    ident = subprocess.run([rnx, "--config", str(cfg), "-p"], capture_output=True, text=True, timeout=60).stdout
+    rnx_id = [w.strip("<>") for w in ident.split() if len(w.strip("<>")) == 32][0]
+    a.post("/api/plugins/remote_admin/allowed", {"id": rnx_id, "name": "rnx tool", "level": "admin"})
+    p = subprocess.run([rnx, "--config", str(cfg), "-w", "60", s["rnx_destination"], "echo from rnx"], capture_output=True, text=True, timeout=180)
+    assert "from rnx" in p.stdout, (p.stdout, p.stderr)
+    # switched off again: refused
+    a.http.put("/api/plugins/remote_admin/settings", json={"accept": False})
+    r = b.http.post("/api/plugins/remote_admin/run", json={"dest": a.address, "command": "echo hello", "timeout": 10})
+    assert r.status_code == 400 or not r.json()["executed"]

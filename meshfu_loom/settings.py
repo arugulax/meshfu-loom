@@ -14,10 +14,13 @@ DEFAULTS = {
     "propagation_fallback": True,   # a message that cannot be handed over directly goes to the propagation node
     "sync_every_min": 15,           # collect waiting messages from the propagation node; 0 = only by hand
     "active_identity": "",          # hex hash of the identity in use
+    "share_location": False,        # the switch: off, nothing about this node's location leaves it
+    "location_precision": 32,       # precision for people with no setting of their own (Meshtastic's bits; 32: exact)
     "location": None,               # this node's location {lat, lon, ...}, shared as Sideband telemetry
     "telemetry_answer": "favorites",  # whose requests for it are answered: nobody, favorites, anyone
     "telemetry_with_messages": False,  # send it along with every message
     "stamp_cost": 0,                # proof of work asked of unknown senders: 0 (off), 8, 12, 16 or 20
+    "allow_pipe_interface": False,  # Pipe interfaces start a program: off until the owner switches them on
     "plugins": ["pages"],           # plugins switched on
     "loglevel": 2,
     "interfaces": [],               # [{"name", "type", "enabled", "origin", ...options}]

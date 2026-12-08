@@ -16,7 +16,7 @@ from .engine import LoomError
 from .settings import hide_secrets
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RESTART_KEYS = ("interfaces", "transport", "public", "plugins", "loglevel", "active_identity")
+RESTART_KEYS = ("interfaces", "transport", "public", "plugins", "loglevel", "active_identity", "allow_pipe_interface")
 
 
 class Hub:
@@ -111,15 +111,15 @@ def create_app(engine, hub, token, plugins, restart):
 
     @app.put("/api/settings", dependencies=A)
     def put_settings(body: dict):
-        """Change settings: name, transport, public, announce_every_min, loglevel, public_notice_seen."""
-        allowed = {"name", "transport", "public", "announce_every_min", "loglevel", "public_notice_seen"}
+        """Change settings: name, transport, public, announce_every_min, loglevel, public_notice_seen, allow_pipe_interface."""
+        allowed = {"name", "transport", "public", "announce_every_min", "loglevel", "public_notice_seen", "allow_pipe_interface"}
         bad = set(body) - allowed
         if bad:
             raise LoomError("These cannot be set here: %s." % ", ".join(sorted(bad)))
         if "name" in body:
             engine.set_name(body.pop("name"))
         ch = {}
-        for k in ("transport", "public", "public_notice_seen"):
+        for k in ("transport", "public", "public_notice_seen", "allow_pipe_interface"):
             if k in body:
                 ch[k] = bool(body[k])
         if "announce_every_min" in body:
@@ -152,7 +152,7 @@ def create_app(engine, hub, token, plugins, restart):
     @app.get("/api/interfaces/types", dependencies=A)
     def interface_types():
         """The interface types Loom can set up, with their fields, and the radio regions LoRa settings are checked against."""
-        return ifs.describe_types()
+        return ifs.describe_types(s["allow_pipe_interface"])
 
     @app.get("/api/interfaces/presets", dependencies=A)
     def presets():
@@ -162,7 +162,7 @@ def create_app(engine, hub, token, plugins, restart):
     @app.post("/api/interfaces", dependencies=A)
     def add_interface(body: dict):
         """Add an interface (it starts with the next restart)."""
-        new = ifs.validate(body, s["interfaces"])
+        new = ifs.validate(body, s["interfaces"], allow_pipe=s["allow_pipe_interface"])
         s.update(interfaces=s["interfaces"] + [new])
         return {"interface": hide_secrets(new), "pending_restart": pending()}
 
@@ -173,7 +173,7 @@ def create_app(engine, hub, token, plugins, restart):
         if not cur:
             raise LoomError("No interface called %s." % name, status=404)
         body = dict(body, origin=body.get("origin", cur[0].get("origin", "user")))
-        new = ifs.validate(body, s["interfaces"], old_name=name)
+        new = ifs.validate(body, s["interfaces"], old_name=name, allow_pipe=s["allow_pipe_interface"])
         s.update(interfaces=[new if i["name"] == name else i for i in s["interfaces"]])
         return {"ok": True, "pending_restart": pending()}
 
@@ -283,8 +283,16 @@ def create_app(engine, hub, token, plugins, restart):
 
     @app.put("/api/peers/{h}", dependencies=A)
     def edit_peer(h: str, body: dict):
-        """Mark or unmark a favorite: {"favorite": true}."""
-        return engine.set_favorite(h, bool(body.get("favorite")))
+        """Mark or unmark a favorite: {"favorite": true}; this person's location setting: {"location": null (the
+        default), 0 (never) or Meshtastic's precision bits}."""
+        row = None
+        if "location" in body:
+            row = engine.set_person_share(h, body["location"])
+        if "favorite" in body:
+            row = engine.set_favorite(h, bool(body["favorite"]))
+        if row is None:
+            raise LoomError("Send favorite or location.")
+        return row
 
     @app.delete("/api/peers/{h}", dependencies=A)
     def forget_peer(h: str):
@@ -370,8 +378,11 @@ def create_app(engine, hub, token, plugins, restart):
 
     @app.put("/api/groups/{gid}", dependencies=A)
     def edit_group(gid: str, body: dict):
-        """Rename a group or change its members."""
-        return engine.edit_group(gid, body.get("name"), body.get("members"))
+        """Rename a group, change its members, or its location setting: {"location": 0 (off) or precision bits}."""
+        g = engine.edit_group(gid, body.get("name"), body.get("members"))
+        if "location" in body:
+            g = engine.set_group_share(gid, body["location"])
+        return g
 
     @app.delete("/api/groups/{gid}", dependencies=A)
     def delete_group(gid: str):

@@ -26,20 +26,37 @@ def test_location_requests_and_positions(net):
     assert a.http.put("/api/location", json={"location": {"lat": 95, "lon": 0}}).status_code == 400
     a.http.put("/api/location", json={"location": {"lat": 44.26, "lon": -72.58, "alt": 250}}).raise_for_status()
     a.http.put("/api/peers/" + b.address, json={"favorite": True}).raise_for_status()     # answers favourites only
+    assert a.get("/api/location")["share"] is False                     # the switch starts off: nothing is answered
+    assert a.http.post("/api/telemetry/send", json={"peer": b.address}).status_code == 400
+    b.post("/api/telemetry/request", {"peer": a.address})
+    time.sleep(8)
+    assert not b.get("/api/positions")["positions"]
+    a.http.put("/api/location", json={"share": True}).raise_for_status()
     b.post("/api/telemetry/request", {"peer": a.address})
     c.post("/api/telemetry/request", {"peer": a.address})
     pos = wait(lambda: [p for p in b.get("/api/positions")["positions"] if p["address"] == a.address], 60)
     assert pos and abs(pos[0]["lat"] - 44.26) < 1e-6 and pos[0]["alt"] == 250 and pos[0]["name"] == "Alpha"
     time.sleep(8)
     assert not c.get("/api/positions")["positions"]                     # Charlie is not a favourite
+    # Bravo's own setting: within 3 km (Meshtastic's 13 bits), then never
+    a.http.put("/api/peers/" + b.address, json={"location": 13}).raise_for_status()
+    b.post("/api/telemetry/request", {"peer": a.address})
+    def blurred():
+        p = [p for p in b.get("/api/positions")["positions"] if p["address"] == a.address]
+        return p and abs(p[0]["lat"] - 44.26) > 1e-5 and abs(p[0]["lat"] - 44.26) < 0.03
+    assert wait(blurred, 60)
+    a.http.put("/api/peers/" + b.address, json={"location": 0}).raise_for_status()
+    assert a.http.post("/api/telemetry/send", json={"peer": b.address}).status_code == 400
+    a.http.put("/api/peers/" + b.address, json={"location": None}).raise_for_status()
     for n in (a, b, c):                                                  # requests and answers are not conversations
         assert not n.get("/api/conversations")["conversations"]
     # sent along with a message
     a.http.put("/api/location", json={"location": {"lat": 44.3, "lon": -72.6}, "with_messages": True}).raise_for_status()
+    a.http.put("/api/peers/" + c.address, json={"location": 32}).raise_for_status()     # not a favourite: needs a setting of their own
     a.post("/api/messages", {"peer": c.address, "text": "here I am"})
     assert wait(lambda: any(m["content"] == "here I am" for m in c.messages(a.address)), 60)
     assert wait(lambda: [p for p in c.get("/api/positions")["positions"] if abs(p["lat"] - 44.3) < 1e-6], 10)
-    assert len(b.get("/api/positions/%s/track" % a.address)["track"]) == 1
+    assert len(b.get("/api/positions/%s/track" % a.address)["track"]) == 2         # exact, then within 3 km
 
 
 def test_groups(net):

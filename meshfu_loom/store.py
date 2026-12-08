@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, name TEXT, members TEXT,
 """
 # columns added after the first release: (table, column, definition)
 ADDED = (("peers", "favorite", "INTEGER DEFAULT 0"), ("peers", "identity", "TEXT"), ("peers", "source", "TEXT"),
-         ("messages", "grp", "TEXT"))
+         ("messages", "grp", "TEXT"), ("peers", "loc_share", "INTEGER"), ("groups", "loc_share", "INTEGER"))
 VISIBLE = "(extra IS NULL OR extra NOT LIKE '%\"control\": true%')"     # requests and answers carrying only telemetry
 TRACK_KEEP = 500                        # points kept per person for trails
 MSG_COLS = ("hash", "peer", "dir", "t", "title", "content", "state", "method", "progress", "attempts", "last_try",
@@ -88,6 +88,15 @@ class Store:
     def set_favorite(self, h, on):
         self._run("UPDATE peers SET favorite=? WHERE hash=?", (1 if on else 0, h))
         return self.peer(h)
+
+    def set_loc_share(self, h, bits):
+        """None: as the default says; 0: never; else Meshtastic's precision bits."""
+        self._run("UPDATE peers SET loc_share=? WHERE hash=?", (bits, h))
+        return self.peer(h)
+
+    def set_group_loc_share(self, gid, bits):
+        self._run("UPDATE groups SET loc_share=? WHERE id=?", (bits, gid))
+        return self.group(gid)
 
     def forget_peer(self, h):
         self._run("DELETE FROM peers WHERE hash=?", (h,))

@@ -112,7 +112,17 @@ TYPES = {
         "fields": [F("peers", "I2P addresses to connect to", "list", help="Their .b32.i2p addresses, comma-separated."),
                    F("connectable", "Others may connect to this node", "bool", False, False,
                      help="Gives this node an I2P address of its own, shown once it is up.")]},
+    "PipeInterface": {
+        "title": "Pipe to a program",
+        "help": "Starts a program and sends Reticulum's traffic through its input and output: for modems and links "
+                "Reticulum does not know. The program runs as the user this node runs as. Only offered when switched on "
+                "in Settings.",
+        "dangerous": True,
+        "fields": [F("command", "Program to start, with its arguments", "command", True),
+                   F("respawn_delay", "Restart it after (seconds)", "int", False, 5, min=1, max=3600)]},
 }
+
+PIPE = "PipeInterface"
 
 COMMON = [F("enabled", "On", "bool", False, True),
           F("mode", "Mode", "choice", False, "full", choices=MODES, advanced=True,
@@ -190,6 +200,11 @@ def _check(field, value):
                 if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", x):
                     raise InterfaceError("%s: %r is not a device name." % (label, x))
             return items or None
+        if kind == "command":
+            v = str(value).strip()
+            if not (1 <= len(v) <= 300) or any(ord(c) < 32 for c in v):
+                raise InterfaceError("%s must be 1 to 300 characters on one line." % label)
+            return v
         if kind == "secret":
             v = str(value)
             if not (1 <= len(v) <= 128) or any(ord(c) < 32 for c in v) or ('"' in v and "'" in v):
@@ -205,7 +220,7 @@ def _check(field, value):
         raise InterfaceError("%s: %s is not a valid value." % (label, value))
 
 
-def validate(data, existing=(), old_name=None):
+def validate(data, existing=(), old_name=None, allow_pipe=False):
     """A checked interface dict from what a form sent. `existing`: the interfaces already set up (for name clashes).
     A passphrase left empty on an edit keeps the old one (the page never sees it)."""
     if not isinstance(data, dict):
@@ -213,6 +228,8 @@ def validate(data, existing=(), old_name=None):
     kind = data.get("type")
     if kind not in TYPES:
         raise InterfaceError("Unknown interface type. Known: %s." % ", ".join(TYPES))
+    if kind == PIPE and not allow_pipe:
+        raise InterfaceError("Pipe interfaces are switched off. Switch them on in Settings first.")
     name = str(data.get("name") or "").strip()
     if not _NAME.match(name):
         raise InterfaceError("Give the interface a name: letters, digits, spaces and . _ ( ) -, up to 48.")
@@ -249,8 +266,9 @@ def region_check(iface):
     return [reg["note"]] if reg.get("note") else []
 
 
-def describe_types():
-    return {"types": {k: {"title": t["title"], "help": t["help"], "fields": COMMON + t["fields"]} for k, t in TYPES.items()},
+def describe_types(allow_pipe=False):
+    return {"types": {k: {"title": t["title"], "help": t["help"], "fields": COMMON + t["fields"], "dangerous": bool(t.get("dangerous"))}
+                      for k, t in TYPES.items() if k != PIPE or allow_pipe},
             "regions": REGIONS, "modes": MODES}
 
 
@@ -294,6 +312,8 @@ def write_config(path, settings, interfaces, instance_name):
     c["logging"] = {"loglevel": str(int(settings.get("loglevel", 2)))}
     c["interfaces"] = {}
     for i in interfaces:
+        if i["type"] == PIPE and not settings.get("allow_pipe_interface"):
+            continue                                        # switched off: never started, though kept in the list
         sec = {"type": i["type"], "enabled": "Yes" if i.get("enabled", True) else "No"}
         for k, v in i.items():
             if k in ("name", "type", "enabled", "origin", "region", "passphrase_set"):

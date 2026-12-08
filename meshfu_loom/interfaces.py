@@ -105,6 +105,13 @@ TYPES = {
         "title": "Serial link",
         "help": "A plain serial line: a cable, a data radio or anything that passes bytes.",
         "fields": SERIAL},
+    "I2PInterface": {
+        "title": "I2P (anonymous network)",
+        "help": "Links to other Reticulum nodes over the I2P network, hiding where each node is. Needs the i2pd program "
+                "running on this computer. Slow to start: tunnels take a few minutes.",
+        "fields": [F("peers", "I2P addresses to connect to", "list", help="Their .b32.i2p addresses, comma-separated."),
+                   F("connectable", "Others may connect to this node", "bool", False, False,
+                     help="Gives this node an I2P address of its own, shown once it is up.")]},
 }
 
 COMMON = [F("enabled", "On", "bool", False, True),

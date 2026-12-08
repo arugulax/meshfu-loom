@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network tools</title>
+<style>
+  :root { --line:#d9dde3; --soft:#5b6472; --bg:#fff; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --line:#333a44; --soft:#9aa4b2; --bg:#16191e; } }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: .2em; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:.8em 1em; margin:0 0 1em; background:var(--bg); overflow-x:auto; }
+  .soft { color:var(--soft); } .small { font-size:.85em; } .err { color:#c0392b; } .good { color:#1e8449; }
+  .row { display:flex; gap:.5em; align-items:center; flex-wrap:wrap; } .grow { flex:1; }
+  input, select { font:inherit; padding:.3em .45em; border:1px solid var(--line); border-radius:6px; }
+  button { font:inherit; padding:.3em .8em; border:1px solid var(--line); border-radius:6px; background:none; cursor:pointer; }
+  table { width:100%; border-collapse:collapse; font-size:.9em; } td, th { text-align:left; padding:.25em .4em; border-bottom:1px solid var(--line); white-space:nowrap; }
+  code { font-size:.9em; }
+</style>
+</head>
+<body>
+<div class="card"><b>Interfaces</b> <span id="sum" class="small soft"></span><div id="ifaces"></div></div>
+<div class="card"><b>Look up a destination</b>
+  <div class="row" style="margin-top:.4em"><input id="dest" class="grow" placeholder="destination address (32 hex digits)">
+    <select id="aspect"><option>lxmf.delivery</option><option>lxmf.propagation</option><option>nomadnetwork.node</option><option>rrc.hub</option></select>
+    <button id="path">Path</button><button id="ask">Ask the network</button><button id="probe">Probe</button></div>
+  <p id="out" class="small"></p>
+</div>
+<div class="card"><div class="row"><b class="grow">Announces heard</b><select id="kind"><option value="">all kinds</option><option>lxmf.delivery</option><option>lxmf.propagation</option><option>nomadnetwork.node</option><option>rrc.hub</option><option>lxst.telephony</option></select></div><div id="ann"></div></div>
+<div class="card"><div class="row"><b class="grow">Routing table</b><span id="bydist" class="small soft"></span><button id="loadpaths">Show</button></div><div id="paths"></div></div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const size = (n) => n == null ? "" : n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB";
+const rate = (b) => !b ? "" : b >= 1e6 ? (b / 1e6).toFixed(1) + " Mbit/s" : b >= 1e3 ? (b / 1e3).toFixed(1) + " kbit/s" : b + " bit/s";
+const ago = (t) => { const s = Date.now() / 1000 - t; return s < 60 ? Math.round(s) + " s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
+const BASE = "../plugins/network_tools/";
+async function api(method, path) {
+  const t = localStorage.getItem("loom-token") || "";
+  const r = await fetch(BASE + path, { method, headers: t ? { Authorization: "Bearer " + t } : {} });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+}
+async function status() {
+  const s = await api("GET", "status");
+  $("sum").textContent = `· received ${size(s.rxb)}, sent ${size(s.txb)} · ${s.paths} destinations known · ${s.transport ? "routes for others" : "does not route for others"}`;
+  $("bydist").textContent = Object.entries(s.paths_by_hops).map(([h, n]) => `${n} at ${h} hop${h === "1" ? "" : "s"}`).join(", ");
+  $("ifaces").innerHTML = `<table><tr><th>Interface</th><th>State</th><th>Speed</th><th>Received</th><th>Sent</th><th>Clients</th><th>Airtime</th></tr>${s.interfaces.map((i) =>
+    `<tr><td>${esc(i.short_name || i.name)}</td><td class="${i.status ? "good" : "err"}">${i.status ? "up" : "down"}</td><td>${rate(i.bitrate)}</td><td>${size(i.rxb)}</td><td>${size(i.txb)}</td><td>${i.clients ?? ""}</td><td>${i.airtime_short != null ? i.airtime_short + "% / " + i.airtime_long + "%" : ""}</td></tr>`).join("")}</table>`;
+}
+const D = () => $("dest").value.trim().toLowerCase();
+$("path").onclick = async () => { try { const r = await api("GET", "path/" + D()); $("out").textContent = r.text; } catch (e) { $("out").textContent = e.message; } };
+$("ask").onclick = async () => { try { await api("POST", "path/" + D() + "/request"); $("out").textContent = "Asked. Look up the path again in a moment."; } catch (e) { $("out").textContent = e.message; } };
+$("probe").onclick = async () => { $("out").textContent = "Probing…"; try { const r = await api("POST", "probe/" + D() + "?aspect=" + encodeURIComponent($("aspect").value)); $("out").textContent = r.text; } catch (e) { $("out").textContent = e.message; } };
+async function announces() {
+  const { announces } = await api("GET", "announces?limit=100" + ($("kind").value ? "&aspect=" + $("kind").value : ""));
+  $("ann").innerHTML = announces.length ? `<table><tr><th>When</th><th>What</th><th>Name</th><th>Address</th><th>Hops</th><th>Through</th></tr>${announces.map((a) =>
+    `<tr><td>${ago(a.t)}</td><td>${esc(a.what)}</td><td>${esc(a.name || "")}</td><td><code><a href="#" data-d="${a.hash}">${a.hash}</a></code></td><td>${a.hops ?? ""}</td><td>${esc(a.via || "")}</td></tr>`).join("")}</table>`
+    : '<p class="small soft">None heard since the plugin started.</p>';
+  $("ann").querySelectorAll("[data-d]").forEach((x) => x.onclick = (e) => { e.preventDefault(); $("dest").value = x.dataset.d; $("path").click(); });
+}
+$("kind").onchange = announces;
+$("loadpaths").onclick = async () => {
+  const { paths } = await api("GET", "paths?limit=300");
+  $("paths").innerHTML = `<table><tr><th>Destination</th><th>Hops</th><th>Interface</th><th>Learned</th><th>Expires</th></tr>${paths.map((p) =>
+    `<tr><td><code>${p.hash}</code></td><td>${p.hops}</td><td>${esc(p.interface)}</td><td>${ago(p.t)}</td><td>${new Date(p.expires * 1000).toLocaleString()}</td></tr>`).join("")}</table>`;
+};
+status().catch((e) => { document.body.innerHTML = '<p class="err">' + esc(e.message) + "</p>"; }); announces();
+setInterval(() => { status().catch(() => {}); announces().catch(() => {}); }, 10000);
+</script>
+</body>
+</html>

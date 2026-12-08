@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pages</title>
+<style>
+  :root { --line:#d9dde3; --soft:#5b6472; --bg:#fff; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --line:#333a44; --soft:#9aa4b2; --bg:#16191e; } }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: .2em; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:.8em 1em; margin:0 0 1em; background:var(--bg); }
+  .soft { color:var(--soft); } .small { font-size:.85em; } .err { color:#c0392b; }
+  .row { display:flex; gap:.5em; align-items:center; flex-wrap:wrap; } .grow { flex:1; }
+  .cols { display:grid; grid-template-columns: 1fr 1fr; gap:1em; } @media (max-width: 800px) { .cols { grid-template-columns: 1fr; } }
+  input, textarea { font:inherit; padding:.3em .45em; border:1px solid var(--line); border-radius:6px; }
+  textarea { width:100%; box-sizing:border-box; height:50vh; font-family: ui-monospace, monospace; font-size:.9em; }
+  button { font:inherit; padding:.3em .8em; border:1px solid var(--line); border-radius:6px; background:none; cursor:pointer; }
+  .primary { background:#2563eb; color:#fff; border-color:#2563eb; }
+  .pg { cursor:pointer; padding:.15em .4em; border-radius:4px; } .pg.on { background:#e8f0fe; color:#111; }
+  #preview { height:50vh; overflow:auto; background:#1d2021; color:#ddd; padding:.6em; border-radius:6px; font-family: ui-monospace, monospace; font-size:.9em; white-space:pre-wrap; }
+  #preview a { color:#7fb3ff; } #preview hr { border:0; border-top:1px solid #666; }
+  #preview .h1 { background:#5a5a5a; } #preview .h2 { background:#4a4a4a; } #preview .h3 { background:#3a3a3a; }
+</style>
+</head>
+<body>
+<div class="card"><div class="row"><b class="grow">Nomad Network nodes heard</b><button id="reload">Look again</button></div><div id="nodes" class="row"></div></div>
+<div class="card"><div class="row"><button id="back">◀</button><b id="where" class="grow soft">Choose a node</b></div>
+  <div id="preview" style="height:60vh;margin-top:.4em"></div></div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const BASE = "../plugins/pages/";
+let NODE = null, HIST = [];
+async function api(method, path, body) {
+  const t = localStorage.getItem("loom-token") || "";
+  const r = await fetch(BASE + path, { method, headers: Object.assign({ "Content-Type": "application/json" }, t ? { Authorization: "Bearer " + t } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+}
+// A small Micron renderer for the preview: headings, dividers, alignment, bold/italic/underline, colours, links.
+function micron(text) {
+  const out = []; let literal = false;
+  for (const raw of text.split("\n")) {
+    if (raw.startsWith("`=")) { literal = !literal; continue; }
+    if (literal) { out.push(esc(raw)); continue; }
+    if (raw.startsWith("#")) continue;
+    let line = raw, cls = "", align = "";
+    const h = line.match(/^(>{1,3})(.*)$/);
+    if (h) { cls = "h" + h[1].length; line = h[2]; }
+    else if (/^-.?$/.test(line)) { out.push("<hr>"); continue; }
+    let html = "", st = { b: false, i: false, u: false, fg: null, bg: null }, open = 0;
+    const flush = () => { while (open) { html += "</span>"; open--; } };
+    const style = () => { flush(); const s = []; if (st.b) s.push("font-weight:bold"); if (st.i) s.push("font-style:italic"); if (st.u) s.push("text-decoration:underline"); if (st.fg) s.push("color:#" + st.fg); if (st.bg) s.push("background:#" + st.bg); if (s.length) { html += `<span style="${s.join(";")}">`; open = 1; } };
+    for (let k = 0; k < line.length; k++) {
+      const c = line[k];
+      if (c !== "`") { html += esc(c); continue; }
+      const n = line[k + 1];
+      if (n === "[") { const end = line.indexOf("]", k); const inner = end > 0 ? line.slice(k + 2, end) : ""; const parts = inner.split("`"); const label = parts.length > 1 ? parts[0] : inner; const url = parts.length > 1 ? parts[1] : inner;
+        html += `<a href="#" data-go="${esc(url)}">${esc(label || url)}</a>`; k = end > 0 ? end : line.length; continue; }
+      if (n === "!") { st.b = !st.b; style(); k++; } else if (n === "*") { st.i = !st.i; style(); k++; } else if (n === "_") { st.u = !st.u; style(); k++; }
+      else if (n === "F" || n === "B") { const hex = line.slice(k + 2, k + 5); if (n === "F") st.fg = hex; else st.bg = hex; style(); k += 4; }
+      else if (n === "f") { st.fg = null; style(); k++; } else if (n === "b") { st.bg = null; style(); k++; }
+      else if (n === "c" || n === "l" || n === "r" || n === "a") { align = { c: "center", l: "left", r: "right", a: "" }[n]; k++; }
+      else if (n === "`") { st = { b: false, i: false, u: false, fg: null, bg: null }; style(); k++; }
+      else html += "`";
+    }
+    flush();
+    out.push(`<div class="${cls}" style="${align ? "text-align:" + align : ""}">${html || "&nbsp;"}</div>`);
+  }
+  return out.join("");
+}
+async function nodes() {
+  const list = await api("GET", "nodes");
+  $("nodes").innerHTML = list.map((n) => `<button data-n="${n.hash}">${esc(n.name || n.hash.slice(0, 8))}${n.hops != null ? " · " + n.hops + (n.hops === 1 ? " hop" : " hops") : ""}</button>`).join("") || '<span class="small soft">None heard yet; nodes announce every few hours.</span>';
+  $("nodes").querySelectorAll("[data-n]").forEach((b) => b.onclick = () => go(b.dataset.n, "/page/index.mu"));
+}
+async function go(node, path, back) {
+  if (!back && NODE) HIST.push([NODE, CURPATH]);
+  NODE = node; CURPATH = path;
+  $("where").textContent = node.slice(0, 8) + "…" + path + " · asking…";
+  const { ask } = await api("POST", "ask", { node, path });
+  for (let i = 0; i < 120; i++) {
+    const r = await fetch(BASE + "answer/" + ask, { headers: localStorage.getItem("loom-token") ? { Authorization: "Bearer " + localStorage.getItem("loom-token") } : {} });
+    const a = r.ok ? await r.json().catch(() => null) : null;      // 404 until the answer arrives
+    if (a) {
+      $("where").textContent = node.slice(0, 8) + "…" + path;
+      if (!a.ok) { $("preview").innerHTML = '<p class="err">' + esc(a.error || "No answer.") + "</p>"; return; }
+      if (a.file) { $("preview").innerHTML = `<p>File received: ${esc(a.file.name)} (${a.file.size} bytes). It is with the node's files (Messages page).</p>`; return; }
+      $("preview").innerHTML = micron(a.text || "");
+      $("preview").querySelectorAll("[data-go]").forEach((x) => x.onclick = (e) => { e.preventDefault(); let u = x.dataset.go; let n = NODE;
+        const m = u.match(/^([0-9a-f]{32}):(.*)$/); if (m) { n = m[1]; u = m[2]; } if (u.startsWith(":")) u = u.slice(1); if (!u.startsWith("/")) u = "/page/" + u; go(n, u); });
+      return;
+    }
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+  $("preview").innerHTML = '<p class="err">No answer.</p>';
+}
+let CURPATH = "";
+$("back").onclick = () => { const h = HIST.pop(); if (h) go(h[0], h[1], true); };
+$("reload").onclick = nodes;
+nodes().catch((e) => { document.body.innerHTML = '<p class="err">' + esc(e.message) + "</p>"; });
+</script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bots</title>
+<style>
+  :root { --line:#d9dde3; --soft:#5b6472; --bg:#fff; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --line:#333a44; --soft:#9aa4b2; --bg:#16191e; } }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: .2em; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:.8em 1em; margin:0 0 1em; background:var(--bg); }
+  .soft { color:var(--soft); } .small { font-size:.85em; }
+  .row { display:flex; gap:.5em; align-items:center; flex-wrap:wrap; margin:.3em 0; } .grow { flex:1; }
+  input, select, textarea { font:inherit; padding:.3em .45em; border:1px solid var(--line); border-radius:6px; }
+  button { font:inherit; padding:.3em .8em; border:1px solid var(--line); border-radius:6px; background:none; cursor:pointer; }
+  .primary { background:#2563eb; color:#fff; border-color:#2563eb; }
+  table { width:100%; border-collapse:collapse; font-size:.9em; } td, th { text-align:left; padding:.25em .4em; border-bottom:1px solid var(--line); }
+</style>
+</head>
+<body>
+<div class="card"><b>Rules</b>
+  <p class="small soft">The first rule that matches answers. In an answer, {name}, {hops} and {time} are filled in. One person gets at most three answers a minute.</p>
+  <div id="rules"></div>
+  <div class="row"><button id="add">Add a rule</button></div>
+</div>
+<div class="card"><b>Also</b>
+  <div class="row"><label><input type="checkbox" id="ping"> Answer “ping” with how far the sender is</label></div>
+  <div class="row"><label class="grow">Away message (each person once a day; empty: off)<br><input id="away" style="width:100%" maxlength="500"></label></div>
+  <div class="row"><button class="primary" id="save">Save</button><span id="msg" class="small soft"></span></div>
+</div>
+<div class="card"><b>Answered lately</b><div id="log"></div></div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const BASE = "../plugins/bots/";
+let RULES = [];
+async function api(method, path, body) {
+  const t = localStorage.getItem("loom-token") || "";
+  const r = await fetch(BASE + path, { method, headers: Object.assign({ "Content-Type": "application/json" }, t ? { Authorization: "Bearer " + t } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+}
+function draw() {
+  $("rules").innerHTML = RULES.map((r, i) => `<div class="row" data-i="${i}">When the text
+    <select data-k="when"><option value="exact" ${r.when === "exact" ? "selected" : ""}>is</option><option value="starts" ${r.when === "starts" ? "selected" : ""}>starts with</option><option value="contains" ${r.when === "contains" ? "selected" : ""}>contains</option></select>
+    <input data-k="match" value="${esc(r.match)}" placeholder="hours" style="width:8em"> from
+    <select data-k="from"><option value="anyone">anyone</option><option value="favorites" ${r.from === "favorites" ? "selected" : ""}>favourites</option></select>, answer
+    <input data-k="reply" class="grow" value="${esc(r.reply)}" placeholder="Open 9 to 5."><button data-del="${i}">✕</button></div>`).join("") || '<p class="small soft">No rules.</p>';
+  $("rules").querySelectorAll("[data-k]").forEach((x) => x.oninput = x.onchange = () => { RULES[+x.closest("[data-i]").dataset.i][x.dataset.k] = x.value; });
+  $("rules").querySelectorAll("[data-del]").forEach((b) => b.onclick = () => { RULES.splice(+b.dataset.del, 1); draw(); });
+}
+async function load() {
+  const c = await api("GET", "settings");
+  RULES = c.rules; $("ping").checked = c.ping; $("away").value = c.away; draw();
+  const { log } = await api("GET", "log");
+  $("log").innerHTML = log.length ? `<table><tr><th>When</th><th>From</th><th>Got</th><th>Answered</th></tr>${log.map((l) => `<tr><td>${new Date(l.t * 1000).toLocaleTimeString()}</td><td><code>${l.peer.slice(0, 8)}</code></td><td>${esc(l.got)}</td><td>${esc(l.answered)}</td></tr>`).join("")}</table>` : '<p class="small soft">Nothing yet.</p>';
+}
+$("add").onclick = () => { RULES.push({ when: "exact", match: "", reply: "", from: "anyone" }); draw(); };
+$("save").onclick = async () => { try { await api("PUT", "settings", { rules: RULES, ping: $("ping").checked, away: $("away").value }); $("msg").textContent = "Saved."; load(); } catch (e) { $("msg").textContent = e.message; } };
+load();
+</script>
+</body>
+</html>

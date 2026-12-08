@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitoring</title>
+<style>
+  :root { --line:#d9dde3; --soft:#5b6472; --bg:#fff; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --line:#333a44; --soft:#9aa4b2; --bg:#16191e; } }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: .2em; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:.8em 1em; margin:0 0 1em; background:var(--bg); }
+  .soft { color:var(--soft); } .small { font-size:.85em; } .err { color:#c0392b; } .good { color:#1e8449; }
+  .form { display:grid; grid-template-columns: 12em 1fr; gap:.45em .8em; align-items:center; }
+  input { font:inherit; padding:.3em .45em; border:1px solid var(--line); border-radius:6px; }
+  button { font:inherit; padding:.3em .8em; border:1px solid var(--line); border-radius:6px; background:none; cursor:pointer; }
+  .nums { display:flex; gap:2em; flex-wrap:wrap; } .nums b { font-size:1.4em; display:block; }
+  pre { background:rgba(127,127,127,.12); padding:.6em; border-radius:6px; overflow-x:auto; font-size:.85em; }
+</style>
+</head>
+<body>
+<div class="card"><b>Now</b><div class="nums" id="nums" style="margin-top:.4em"></div></div>
+<div class="card"><b>Prometheus</b>
+  <p class="small soft">Scrape this address with the node's API token as a bearer token:</p>
+  <pre id="scrape"></pre>
+</div>
+<div class="card"><b>InfluxDB</b>
+  <div class="form" style="margin-top:.4em">
+    <label for="u">Address</label><input id="u" placeholder="https://influx.example:8086">
+    <label for="o">Organisation</label><input id="o">
+    <label for="b">Bucket</label><input id="b">
+    <label for="t">Token</label><input id="t" type="password" autocomplete="off">
+    <label for="e">Every (seconds)</label><input id="e" type="number" min="10" max="3600">
+  </div>
+  <p><button id="save">Save</button> <span id="msg" class="small soft"></span></p>
+  <p id="last" class="small"></p>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const BASE = "../plugins/monitoring/";
+async function api(method, path, body) {
+  const t = localStorage.getItem("loom-token") || "";
+  const r = await fetch(BASE + path, { method, headers: Object.assign({ "Content-Type": "application/json" }, t ? { Authorization: "Bearer " + t } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+}
+async function load() {
+  const n = await api("GET", "numbers");
+  $("nums").innerHTML = `<div><b>${n.interfaces.filter((i) => i.up).length}/${n.interfaces.length}</b><span class="small soft">interfaces up</span></div>
+    <div><b>${n.paths}</b><span class="small soft">paths known</span></div><div><b>${n.peers}</b><span class="small soft">peers</span></div>
+    <div><b>${n.messages.rx} / ${n.messages.tx}</b><span class="small soft">messages in / out</span></div>
+    <div><b>${n.messages.failed}</b><span class="small soft">not delivered</span></div>${n.mailbox ? `<div><b>${n.mailbox.messages}</b><span class="small soft">kept as mailbox</span></div>` : ""}`;
+  $("scrape").textContent = new URL(BASE + "metrics", location.href).href;
+  const s = await api("GET", "settings");
+  if (document.activeElement.tagName !== "INPUT") { $("u").value = s.influx_url; $("o").value = s.influx_org; $("b").value = s.influx_bucket; $("e").value = s.every_s; $("t").placeholder = s.influx_token_set ? "(set; leave empty to keep)" : ""; }
+  $("last").innerHTML = s.last_push.t ? `Last sent ${new Date(s.last_push.t * 1000).toLocaleTimeString()}: <span class="${s.last_push.ok ? "good" : "err"}">${esc(s.last_push.text)}</span>` : "";
+}
+$("save").onclick = async () => { try { await api("PUT", "settings", { influx_url: $("u").value, influx_org: $("o").value, influx_bucket: $("b").value, influx_token: $("t").value, every_s: +$("e").value }); $("t").value = ""; $("msg").textContent = "Saved."; load(); } catch (e) { $("msg").textContent = e.message; } };
+load().catch((e) => { document.body.innerHTML = '<p class="err">' + esc(e.message) + "</p>"; });
+setInterval(() => load().catch(() => {}), 15000);
+</script>
+</body>
+</html>

@@ -61,3 +61,64 @@ def test_rooms_hub_and_clients(net):
     c.post("/api/plugins/rooms/part", {"hub": hub["address"], "room": "general"})
     assert wait(lambda: said(b, "left", "parted"), 30)
     assert wait(lambda: a.get("/api/plugins/rooms/status")["hub"]["rooms"].get("general") == 2, 30)
+
+
+def test_network_tools(net):
+    a = net("Alpha", server=True, transport=True, plugins=["network_tools"])
+    b = net("Bravo")
+    assert wait(lambda: a.knows(b))
+    st = a.get("/api/plugins/network_tools/status")
+    assert st["interfaces"] and st["transport"] is True
+    b.post("/api/announce")
+    seen = wait(lambda: [x for x in a.get("/api/plugins/network_tools/announces")["announces"] if x["hash"] == b.address], 30)
+    assert seen[0]["aspect"] == "lxmf.delivery" and seen[0]["name"] == "Bravo" and seen[0]["hops"] == 1
+    p = a.get("/api/plugins/network_tools/path/" + b.address)
+    assert p["known"] and p["hops"] == 1
+    r = a.post("/api/plugins/network_tools/probe/" + b.address).json()
+    assert r["ok"] and r["rtt_ms"] is not None and r["hops"] == 1
+    assert a.http.post("/api/plugins/network_tools/probe/" + b.address + "?aspect=nomadnetwork.node").status_code == 400
+    assert any(x["hash"] == b.address for x in a.get("/api/plugins/network_tools/paths")["paths"])
+
+
+def test_page_hosting_with_the_pages_plugin(net):
+    a = net("Alpha", server=True, transport=True, plugins=["page_host"])
+    b = net("Bravo", plugins=["pages"])
+    import base64
+    a.http.put("/api/plugins/page_host/pages/news.mu", json={"content": ">News\nAll quiet.\n"}).raise_for_status()
+    assert a.http.put("/api/plugins/page_host/pages/../x.mu", json={"content": "x"}).status_code in (400, 404)
+    a.post("/api/plugins/page_host/files", {"name": "map.txt", "data_b64": base64.b64encode(b"the map").decode()})
+    st = a.http.put("/api/plugins/page_host/settings", json={"name": "Alpha pages", "announce_every_min": 1}).json()
+    nodes = wait(lambda: [n for n in b.get("/api/plugins/pages/nodes") if n["hash"] == st["address"]], 120)
+    assert nodes[0]["name"] == "Alpha pages"
+
+    def fetch(path, seconds=60):
+        n = b.post("/api/plugins/pages/ask", {"node": st["address"], "path": path}).json()["ask"]
+        return wait(lambda: b.get("/api/plugins/pages/answer/%d" % n), seconds)
+    assert fetch("/page/index.mu")["text"].startswith(">Welcome")
+    assert fetch("/page/news.mu")["text"] == ">News\nAll quiet.\n"
+    f = fetch("/file/map.txt")["file"]
+    assert f["name"] == "map.txt" and b.http.get("/api/files/" + f["id"]).content == b"the map"
+    assert not fetch("/page/missing.mu", 100)["ok"]                    # a node does not answer for a page it lacks
+    assert a.get("/api/plugins/page_host/status")["served"] == {"pages": 2, "files": 1}
+
+
+def test_monitoring_and_bots(net):
+    a = net("Alpha", server=True, transport=True, plugins=["monitoring", "bots"])
+    b = net("Bravo", plugins=["bots"])
+    assert wait(lambda: a.knows(b) and b.knows(a))
+    text = a.http.get("/api/plugins/monitoring/metrics").text
+    assert "loom_paths{node=\"%s\"}" % a.address in text and "loom_interface_up{" in text
+    assert a.http.put("/api/plugins/monitoring/settings", json={"influx_url": "ftp://x"}).status_code == 400
+    s = a.http.put("/api/plugins/monitoring/settings", json={"influx_url": "http://127.0.0.1:9", "influx_token": "secret"}).json()
+    assert s["influx_token_set"] and "influx_token" not in s
+    a.http.put("/api/plugins/bots/settings", json={"rules": [{"when": "starts", "match": "hours", "reply": "Open 9 to 5, {name}."}],
+                                                  "away": "Away until Monday."}).raise_for_status()
+    b.http.put("/api/plugins/bots/settings", json={"away": "Bravo is out."}).raise_for_status()   # two bots: no endless talk
+    b.post("/api/messages", {"peer": a.address, "text": "hours please"})
+    assert wait(lambda: any(m["content"].startswith("Open 9 to 5, Bravo.") for m in b.messages(a.address)), 60)
+    b.post("/api/messages", {"peer": a.address, "text": "ping"})
+    assert wait(lambda: any(m["content"].startswith("pong: you are 1 hops") for m in b.messages(a.address)), 60)
+    a.post("/api/messages", {"peer": b.address, "text": "hello"})
+    assert wait(lambda: any(m["content"].startswith("Bravo is out.") for m in a.messages(b.address)), 60)
+    time.sleep(10)
+    assert len([m for m in a.messages(b.address) if m["dir"] == "in"]) <= 3        # hours answer, pong, Bravo's away: no more

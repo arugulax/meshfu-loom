@@ -7,7 +7,8 @@ import os, re, threading, time
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-PLUGIN = {"id": "pages", "title": "Pages (Nomad Network)", "description": "Browse pages and download files from Nomad Network nodes."}
+PLUGIN = {"id": "pages", "title": "Pages (Nomad Network)", "description": "Browse pages and download files from Nomad Network nodes.",
+          "panel": "pages.html"}
 MAX_FILE = 10 * 1024 * 1024
 MAX_PAGE = 400_000
 
@@ -78,11 +79,21 @@ class Pages:
         def got(receipt):
             r = receipt.response
             try:
-                if isinstance(r, (list, tuple)) and len(r) == 2 and isinstance(r[1], (bytes, bytearray)):
-                    if len(r[1]) > MAX_FILE:
+                # a file comes in one of three forms: a stream with {"name"} as the receipt's metadata (Nomad Network
+                # now), [data, {"name"}], or [name, data] (older nodes)
+                name, data, meta = None, None, getattr(receipt, "metadata", None)
+                if hasattr(r, "read"):
+                    data = r.read(MAX_FILE + 1)
+                    name = (meta or {}).get("name") if isinstance(meta, dict) else None
+                elif isinstance(r, (list, tuple)) and len(r) == 2 and isinstance(r[1], dict) and isinstance(r[0], (bytes, bytearray)):
+                    data, name = bytes(r[0]), r[1].get("name")
+                elif isinstance(r, (list, tuple)) and len(r) == 2 and isinstance(r[1], (bytes, bytearray)):
+                    name, data = r[0], bytes(r[1])
+                if data is not None:
+                    if len(data) > MAX_FILE:
                         return done({"ok": False, "error": "That file is larger than 10 MB."})
-                    name = r[0].decode("utf-8", "replace") if isinstance(r[0], (bytes, bytearray)) else str(r[0])
-                    f = self.loom.engine._put_file("p%013x-0" % (int(time.time() * 1000) & 0xfffffffffffff), name, bytes(r[1]))
+                    name = name.decode("utf-8", "replace") if isinstance(name, (bytes, bytearray)) else str(name or path.rsplit("/", 1)[-1])
+                    f = self.loom.engine._put_file("p%013x-0" % (int(time.time() * 1000) & 0xfffffffffffff), name, data)
                     done({"ok": True, "file": f})
                 elif isinstance(r, (bytes, bytearray)):
                     done({"ok": True, "text": bytes(r[:MAX_PAGE]).decode("utf-8", "replace")})

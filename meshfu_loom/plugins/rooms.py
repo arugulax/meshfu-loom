@@ -27,6 +27,7 @@ MAX_PACKET = 1024
 CLIENT_NAME, CLIENT_VER = "meshfu-loom", "1"
 HELLO_TRIES, HELLO_EVERY = 4, 8.0
 RECONNECT_AFTER = 30.0
+LINK_WAIT = 60.0                     # a link to a hub not open by then is given up and tried again
 
 
 def _cbor():
@@ -346,31 +347,51 @@ class Connection:
             RNS.Transport.request_path(dh)
             self._set("waiting", "waiting to hear the hub")
             return
+        if self.link is not None and self.link.status != RNS.Link.CLOSED:
+            return                                          # one link to a hub at a time: one is open or opening
         dest = RNS.Destination(ident, RNS.Destination.OUT, RNS.Destination.SINGLE, APP, ASPECT)
         self._set("connecting", "opening a link")
-        self.link = RNS.Link(dest, established_callback=self._established, closed_callback=self._closed)
-        self.link.set_packet_callback(lambda data, pkt: self.packet(data))
+        link = RNS.Link(dest)
+        self.link = link                                    # current before any callback can fire
+        link.set_link_established_callback(self._established)
+        link.set_link_closed_callback(self._closed)
+        link.set_packet_callback(lambda data, pkt, l=link: self.packet(data) if l is self.link else None)
+        if link.status == RNS.Link.CLOSED:                  # failed at once (no way to the hub): try again later
+            self._closed(link)
+            return
+
+        def watchdog():                                     # a link that never opens is given up and tried again
+            if link is self.link and link.status not in (RNS.Link.ACTIVE, RNS.Link.CLOSED) and not self.closing:
+                link.teardown()
+                if link is self.link:
+                    self._closed(link)
+        threading.Timer(LINK_WAIT, watchdog).start()
 
     def _set(self, status, text=""):
         self.status, self.text = status, text
         self.p.loom.emit("hub", self.view())
 
     def _established(self, link):
+        if link is not self.link:                           # an older link that opened late: not ours any more
+            link.teardown()
+            return
         link.identify(self.p.engine.identity)
         self._set("connecting", "saying hello")
 
         def hello():
             for _ in range(HELLO_TRIES):
-                if self.welcomed or link.status != self.RNS.Link.ACTIVE:
+                if link is not self.link or self.welcomed or link.status != self.RNS.Link.ACTIVE:
                     return
                 self._send(T_HELLO, body={B_HELLO_NAME: CLIENT_NAME, B_HELLO_VER: CLIENT_VER, B_HELLO_CAPS: {CAP_ACTION: True}})
                 time.sleep(HELLO_EVERY)
-            if not self.welcomed:
+            if not self.welcomed and link is self.link:
                 self._set("failed", "the hub did not answer")
                 link.teardown()
         threading.Thread(target=hello, daemon=True).start()
 
     def _closed(self, link):
+        if link is not self.link:                           # a stale link closing changes nothing
+            return
         self.welcomed, self.link = False, None
         self.joined.clear()
         if not self.closing:

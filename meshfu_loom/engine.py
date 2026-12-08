@@ -589,6 +589,14 @@ class Engine(People, Sharing):
         LXMF calls this from inside its outbound processing, holding its processing lock, and handle_outbound waits
         for that lock: handing the message back on this thread would wait for ever and stop every message after it.
         So the hand-back runs on a thread of its own, once LXMF has let go."""
+        try:
+            # direct delivery failed: the way known to the peer may be stale (a router on it restarted, or the way
+            # was learned before a change upstream). Forget it and ask again, so the next message finds a fresh one.
+            dest = msg.get_destination().hash
+            if self.RNS.Transport.expire_path(dest):
+                self.RNS.Transport.request_path(dest)
+        except Exception:
+            pass
         if getattr(msg, "try_propagation_on_fail", False) and self.router.get_outbound_propagation_node() is not None:
             msg.try_propagation_on_fail = False
             msg.loom_falling_back = True                   # _watch must not report it failed meanwhile

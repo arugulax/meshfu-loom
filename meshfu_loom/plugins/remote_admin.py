@@ -48,6 +48,10 @@ class RemoteAdmin:
         allowed = [bytes.fromhex(a["identity"]) for a in self.cfg["allowed"]]
         if self.cfg["accept"] and allowed:
             self.dest.register_request_handler("command", response_generator=self._execute, allow=RNS.Destination.ALLOW_LIST, allowed_list=allowed)
+            try:
+                self.dest.announce()                    # as rnx -l does: the senders can find the way here at once
+            except Exception:
+                pass
 
     def _link_up(self, link):
         link.set_remote_identified_callback(self._identified)
@@ -139,16 +143,18 @@ class RemoteAdmin:
             raise self.engine.Error("A command is 1 to 1000 characters.")
         timeout = max(1, min(int(body.get("timeout") or 30), 300))
         ident, rnx = self._target(dest)
+        t = time.time()                                  # over several radio hops the answer to a path request can take a minute
+        while not RNS.Transport.has_path(rnx) and time.time() - t < 90:
+            if int(time.time() - t) % 30 == 0:
+                RNS.Transport.request_path(rnx)
+            time.sleep(1)
         if not RNS.Transport.has_path(rnx):
-            RNS.Transport.request_path(rnx)
-            t = time.time()
-            while not RNS.Transport.has_path(rnx) and time.time() - t < 20:
-                time.sleep(0.3)
+            raise self.engine.Error("No way to that node's command address is known. It accepts no commands, or it is out of reach.")
         out = RNS.Destination(ident, RNS.Destination.OUT, RNS.Destination.SINGLE, "rnx", "execute")
         row = {"t": time.time(), "dir": "out", "dest": dest, "command": command}
         link = RNS.Link(out)
         t = time.time()
-        while link.status != RNS.Link.ACTIVE and time.time() - t < max(30, timeout):
+        while link.status != RNS.Link.ACTIVE and time.time() - t < max(60, timeout):
             if link.status == RNS.Link.CLOSED:
                 break
             time.sleep(0.2)

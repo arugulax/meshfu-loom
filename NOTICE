@@ -9,6 +9,8 @@ bundled community interface list (meshfu_loom/data/hubs.json, TCP entries only).
 The Rooms plugin (meshfu_loom/plugins/rooms.py) speaks Reticulum Relay Chat (RRC). It was written from the RRC client
 and hub in MeshChatX and in LXMFy (https://github.com/lxmfy/LXMFy), both by Quad4 under the BSD Zero Clause License.
 The address card format (lxma://address:key) follows MeshChatX.
+Telemetry and location (meshfu_loom/telemetry.py) use Sideband's format as MeshChatX reads and writes it; no Sideband
+code is in Loom.
 
 Loom runs on the Reticulum Network Stack and LXMF by Mark Qvist, which are not part of Loom and are installed beside
 it under the Reticulum License. That license adds conditions of use: the software shall not be used in any kind of

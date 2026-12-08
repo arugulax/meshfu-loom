@@ -16,11 +16,20 @@ CREATE TABLE IF NOT EXISTS stores (
   hash TEXT PRIMARY KEY, name TEXT, hops INTEGER, via TEXT, last_t REAL);
 CREATE TABLE IF NOT EXISTS blocked (
   address TEXT PRIMARY KEY, identity TEXT, name TEXT, reason TEXT, t REAL);
+CREATE TABLE IF NOT EXISTS positions (
+  address TEXT PRIMARY KEY, lat REAL, lon REAL, alt REAL, speed REAL, bearing REAL, accuracy REAL, t REAL,
+  battery REAL, charging INTEGER, via TEXT, received_t REAL);
+CREATE TABLE IF NOT EXISTS track (address TEXT, lat REAL, lon REAL, t REAL);
+CREATE INDEX IF NOT EXISTS track_address ON track(address, t);
+CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, name TEXT, members TEXT, created_t REAL, origin TEXT);
 """
 # columns added after the first release: (table, column, definition)
-ADDED = (("peers", "favorite", "INTEGER DEFAULT 0"), ("peers", "identity", "TEXT"), ("peers", "source", "TEXT"))
+ADDED = (("peers", "favorite", "INTEGER DEFAULT 0"), ("peers", "identity", "TEXT"), ("peers", "source", "TEXT"),
+         ("messages", "grp", "TEXT"))
+VISIBLE = "(extra IS NULL OR extra NOT LIKE '%\"control\": true%')"     # requests and answers carrying only telemetry
+TRACK_KEEP = 500                        # points kept per person for trails
 MSG_COLS = ("hash", "peer", "dir", "t", "title", "content", "state", "method", "progress", "attempts", "last_try",
-            "reply_to", "reply_quote", "reaction_to", "reaction", "files", "extra", "read")
+            "reply_to", "reply_quote", "reaction_to", "reaction", "files", "extra", "read", "grp")
 
 
 class Store:
@@ -153,9 +162,9 @@ class Store:
         return self._out(self._one("SELECT * FROM messages WHERE hash=?", (h,)))
 
     def messages(self, peer=None, before=None, limit=100):
-        sql, args = "SELECT * FROM messages WHERE 1", []
+        sql, args = "SELECT * FROM messages WHERE " + VISIBLE, []
         if peer:
-            sql += " AND peer=?"
+            sql += " AND peer=? AND grp IS NULL"
             args.append(peer)
         if before:
             sql += " AND t<?"
@@ -168,7 +177,60 @@ class Store:
         return self._all("""SELECT m.peer, MAX(m.t) AS last_t, COUNT(*) AS count,
                               SUM(CASE WHEN m.dir='in' AND m.read=0 AND m.reaction_to IS NULL THEN 1 ELSE 0 END) AS unread,
                               p.name, p.hops, p.via, p.last_t AS heard_t
-                            FROM messages m LEFT JOIN peers p ON p.hash=m.peer GROUP BY m.peer ORDER BY last_t DESC""")
+                            FROM messages m LEFT JOIN peers p ON p.hash=m.peer WHERE m.grp IS NULL AND """ + VISIBLE.replace("extra", "m.extra") +
+                         """ GROUP BY m.peer ORDER BY last_t DESC""")
+
+    def group_messages(self, gid, limit=200):
+        rows = self._all("SELECT * FROM messages WHERE grp=? AND " + VISIBLE + " ORDER BY t DESC LIMIT ?", (gid, min(int(limit), 1000)))
+        return [self._out(r) for r in reversed(rows)]
+
+    # ---- positions
+    def set_position(self, address, loc, battery=None, via=None):
+        now = time.time()
+        with self.lock:
+            self._run("INSERT INTO positions (address, lat, lon, alt, speed, bearing, accuracy, t, battery, charging, via, received_t) "
+                      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(address) DO UPDATE SET lat=excluded.lat, lon=excluded.lon, "
+                      "alt=excluded.alt, speed=excluded.speed, bearing=excluded.bearing, accuracy=excluded.accuracy, t=excluded.t, "
+                      "battery=COALESCE(excluded.battery, battery), charging=COALESCE(excluded.charging, charging), via=excluded.via, "
+                      "received_t=excluded.received_t",
+                      (address, loc["lat"], loc["lon"], loc.get("alt"), loc.get("speed"), loc.get("bearing"), loc.get("accuracy"),
+                       loc.get("t") or now, (battery or {}).get("percent"), None if battery is None else int(bool(battery.get("charging"))),
+                       via, now))
+            self._run("INSERT INTO track (address, lat, lon, t) VALUES (?,?,?,?)", (address, loc["lat"], loc["lon"], loc.get("t") or now))
+            self._run("DELETE FROM track WHERE address=? AND t < (SELECT t FROM track WHERE address=? ORDER BY t DESC LIMIT 1 OFFSET ?)",
+                      (address, address, TRACK_KEEP - 1))
+        return self._one("SELECT * FROM positions WHERE address=?", (address,))
+
+    def positions(self):
+        return self._all("SELECT p.*, pe.name FROM positions p LEFT JOIN peers pe ON pe.hash=p.address "
+                         "WHERE p.address NOT IN (SELECT address FROM blocked) ORDER BY p.received_t DESC")
+
+    def track(self, address, limit=TRACK_KEEP):
+        return self._all("SELECT lat, lon, t FROM track WHERE address=? ORDER BY t", (address,))[-limit:]
+
+    # ---- groups
+    def save_group(self, gid, name, members, origin):
+        self._run("INSERT INTO groups (id, name, members, created_t, origin) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                  "name=excluded.name, members=excluded.members", (gid, name, json.dumps(sorted(set(members))), time.time(), origin))
+        return self.group(gid)
+
+    def group(self, gid):
+        g = self._one("SELECT * FROM groups WHERE id=?", (gid,))
+        if g:
+            g["members"] = json.loads(g["members"] or "[]")
+        return g
+
+    def groups(self):
+        out = []
+        for g in self._all("SELECT * FROM groups ORDER BY created_t DESC"):
+            g["members"] = json.loads(g["members"] or "[]")
+            last = self._one("SELECT MAX(t) AS t, SUM(CASE WHEN dir='in' AND read=0 THEN 1 ELSE 0 END) AS unread FROM messages WHERE grp=?", (g["id"],))
+            g["last_t"], g["unread"] = last["t"], last["unread"] or 0
+            out.append(g)
+        return out
+
+    def delete_group(self, gid):
+        self._run("DELETE FROM groups WHERE id=?", (gid,))
 
     def mark_read(self, peer):
         self._run("UPDATE messages SET read=1 WHERE peer=? AND dir='in'", (peer,))

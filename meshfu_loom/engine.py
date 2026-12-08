@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import interfaces as ifs
 from .people import People
+from .sharing import Sharing
 
 MAX_ATTEMPTS = 3                  # automatic tries of a failed message
 RESEND_WINDOW = 7 * 86400         # older failed messages are not tried again by themselves
@@ -68,7 +69,7 @@ def pick_hubs(candidates, want=2, timeout=4.0):
     return [dict(h, ms=int(dt * 1000)) for dt, h in found[:want]]
 
 
-class Engine(People):
+class Engine(People, Sharing):
     Error = LoomError
 
     def __init__(self, data_dir, settings, store, emit):
@@ -274,6 +275,9 @@ class Engine(People):
             h, peer = msg.hash.hex(), msg.source_hash.hex()
             if self.store.message(h) or self._is_blocked(peer):
                 return
+            fields0 = msg.fields if isinstance(getattr(msg, "fields", None), dict) else {}
+            if self._take_telemetry(msg, fields0, peer):          # a location or a request for ours: not a conversation
+                return
             fields = msg.fields if isinstance(getattr(msg, "fields", None), dict) else {}
             text = msg.content.decode("utf-8", "replace") if isinstance(msg.content, bytes) else str(msg.content or "")
             title = msg.title.decode("utf-8", "replace") if isinstance(msg.title, bytes) else str(msg.title or "")
@@ -294,6 +298,7 @@ class Engine(People):
             files = self._keep_files(h, fields)
             if files:
                 row["files"] = files
+            row["grp"] = self._take_group(fields, peer)
             extra = {"fields": sorted(int(k) for k in fields if isinstance(k, int))}
             if not getattr(msg, "signature_validated", True):
                 extra["unverified"] = True
@@ -355,7 +360,8 @@ class Engine(People):
         raise LoomError("File not found.", status=404)
 
     # ---- sending -----------------------------------------------------------------------------------------------
-    def send(self, peer, text="", title="", reply_to=None, reaction=None, files=None, image=None, method=None, force=False):
+    def send(self, peer, text="", title="", reply_to=None, reaction=None, files=None, image=None, method=None, force=False,
+             telemetry=False, commands=None, group=None, together=None, quiet=False):
         """Send a message. files: [{"name", "data_b64"}]; image: {"type": "jpg", "data_b64"}; reaction: {"to", "emoji"}.
         Returns the stored message. A peer whose key is not known yet gets a waiting message, sent when it is heard."""
         peer = str(peer or "").lower()
@@ -384,7 +390,7 @@ class Engine(People):
             total += len(data)
         if reaction and not (isinstance(reaction, dict) and MSG_HASH.match(str(reaction.get("to", "")).lower()) and reaction.get("emoji")):
             raise LoomError("A reaction needs the message it reacts to and an emoji.")
-        if not (text.strip() or parts or reaction):
+        if not (text.strip() or parts or reaction or telemetry or commands):
             raise LoomError("Nothing to send.")
         if total > MAX_SEND:
             raise LoomError("A message can be up to %s; this one is %s." % (size_text(MAX_SEND), size_text(total)))
@@ -410,7 +416,13 @@ class Engine(People):
             stored.append(self._put_file("o%s-%d" % (secrets.token_hex(7), i), name, data, kind))
         draft = {"peer": peer, "dir": "out", "t": when, "title": title, "content": text, "reply_to": reply_to, "reply_quote": quote,
                  "reaction_to": str((reaction or {}).get("to") or "").lower() or None, "reaction": str((reaction or {}).get("emoji") or "")[:16] or None,
-                 "files": stored or None, "extra": {"method_wanted": method} if method else None, "attempts": 0}
+                 "files": stored or None, "attempts": 0, "grp": (group or {}).get("id")}
+        control = bool((telemetry or commands) and not text.strip() and not parts)
+        extra = {k: v for k, v in (("method_wanted", method), ("telemetry", telemetry or None), ("commands", commands),
+                                   ("together", together), ("control", control or None)) if v}
+        if group:
+            extra["group"] = {"name": group["name"], "members": group["members"]}
+        draft["extra"] = extra or None
         if self.RNS.Identity.recall(dest_hash) is None:
             self.RNS.Transport.request_path(dest_hash)
             row = self.store.add_message(dict(draft, hash="w" + secrets.token_hex(15), state="waiting"))
@@ -441,7 +453,17 @@ class Engine(People):
                 atts.append([name, data])
         if atts:
             fields[LXMF.FIELD_FILE_ATTACHMENTS] = atts
-        wanted = ((row.get("extra") or {}).get("method_wanted"))
+        ex = row.get("extra") or {}
+        if ex.get("telemetry") or (self.settings["telemetry_with_messages"] and not ex.get("control")):
+            packed = self._telemetry_packed()
+            if packed:
+                fields[LXMF.FIELD_TELEMETRY] = packed
+        if ex.get("commands"):
+            fields[LXMF.FIELD_COMMANDS] = [{int(k): v for k, v in c.items()} for c in ex["commands"]]
+        if row.get("grp") and ex.get("group"):
+            fields[LXMF.FIELD_GROUP] = {0: bytes.fromhex(row["grp"]), 1: ex["group"]["name"],
+                                        2: [bytes.fromhex(m) for m in ex["group"]["members"]]}
+        wanted = ex.get("method_wanted")
         if wanted == "propagated":
             m = LXMF.LXMessage.PROPAGATED
         elif wanted == "opportunistic":

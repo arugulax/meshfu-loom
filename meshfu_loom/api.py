@@ -327,6 +327,69 @@ def create_app(engine, hub, token, plugins, restart):
         """A paper message: {"peer", "text", "title"} gives an encrypted lxm:// link and its QR code (SVG)."""
         return engine.paper(body.get("peer"), body.get("text"), body.get("title"))
 
+    @app.get("/api/location", dependencies=A)
+    def get_location():
+        """This node's location, and whose requests for it are answered."""
+        return engine.location()
+
+    @app.put("/api/location", dependencies=A)
+    def put_location(body: dict):
+        """{"location": {lat, lon, alt, speed, bearing, accuracy} or null, "answer": nobody|favorites|anyone,
+        "with_messages": bool}. Shared in Sideband's telemetry format."""
+        return engine.set_location(body)
+
+    @app.get("/api/positions", dependencies=A)
+    def positions():
+        """People's latest positions, from the telemetry they sent (Sideband's format)."""
+        return {"positions": engine.positions()}
+
+    @app.get("/api/positions/{address}/track", dependencies=A)
+    def track(address: str):
+        """A person's recent positions, oldest first (for a trail on the map)."""
+        return {"track": engine.store.track(engine._address(address))}
+
+    @app.post("/api/telemetry/request", dependencies=A)
+    def telemetry_request(body: dict):
+        """Ask a peer for its location: {"peer"}."""
+        return engine.request_telemetry(body.get("peer"))
+
+    @app.post("/api/telemetry/send", dependencies=A)
+    def telemetry_send(body: dict):
+        """Send this node's location to a peer now: {"peer"}."""
+        return engine.send_telemetry(body.get("peer"))
+
+    @app.get("/api/groups", dependencies=A)
+    def groups():
+        """Groups: people messaged together, shown as one conversation."""
+        return {"groups": engine.store.groups()}
+
+    @app.post("/api/groups", dependencies=A)
+    def new_group(body: dict):
+        """Make a group: {"name", "members": [addresses]}."""
+        return engine.create_group(body.get("name"), body.get("members"))
+
+    @app.put("/api/groups/{gid}", dependencies=A)
+    def edit_group(gid: str, body: dict):
+        """Rename a group or change its members."""
+        return engine.edit_group(gid, body.get("name"), body.get("members"))
+
+    @app.delete("/api/groups/{gid}", dependencies=A)
+    def delete_group(gid: str):
+        """Forget a group (its messages are kept)."""
+        engine._group(gid)
+        engine.store.delete_group(gid)
+        return {"ok": True}
+
+    @app.get("/api/groups/{gid}/messages", dependencies=A)
+    def group_messages(gid: str, limit: int = 200):
+        """A group's messages; one sent to everyone shows once, with how far it got to each member."""
+        return {"messages": engine.group_view(gid, limit)}
+
+    @app.post("/api/groups/{gid}/messages", dependencies=A)
+    def group_send(gid: str, body: dict):
+        """Send to everyone in a group: {"text", "files", "image", "reply_to"}."""
+        return engine.send_group(gid, body.get("text") or "", body.get("files"), body.get("image"), body.get("reply_to"))
+
     @app.post("/api/paper/read", dependencies=A)
     def read_paper(body: dict):
         """Take in a paper message: {"uri": "lxm://..."}."""

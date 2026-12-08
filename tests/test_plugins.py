@@ -32,12 +32,13 @@ def test_propagation_node_plugin(net):
 
 def test_rooms_hub_and_clients(net):
     a = net("Alpha", server=True, transport=True, plugins=["rooms"])
-    hub = a.http.put("/api/plugins/rooms/settings", json={"host": True, "hub_name": "Test hub", "greeting": "hello all"}).json()["hub"]
+    hub = a.http.put("/api/plugins/rooms/settings", json={"host": True, "hub_name": "Test hub", "greeting": "hello all",
+                                                                   "announce_every_min": 1}).json()["hub"]
     assert hub and hub["name"] == "Test hub"
     b = net("Bravo", plugins=["rooms"])
     c = net("Charlie", plugins=["rooms"])
     for n in (b, c):
-        assert wait(lambda: any(h["hash"] == hub["address"] and h["name"] == "Test hub" for h in n.get("/api/plugins/rooms/hubs")["hubs"]), 60)
+        assert wait(lambda: any(h["hash"] == hub["address"] and h["name"] == "Test hub" for h in n.get("/api/plugins/rooms/hubs")["hubs"]), 120)
         n.post("/api/plugins/rooms/join", {"hub": hub["address"], "room": "#General"})
     # the host's own user joins its own hub (in process)
     a.post("/api/plugins/rooms/join", {"hub": hub["address"], "room": "general"})

@@ -56,7 +56,7 @@
     <div id="banner"></div>
     <section data-pane="messages">
       <div class="split">
-        <div class="card"><div class="row"><b class="grow">Conversations</b><button id="newchat">New</button></div><div class="convs" id="convs"></div></div>
+        <div class="card"><div class="row"><b class="grow">Conversations</b><button id="newchat">New</button><button id="newgroup" title="Several people, messaged together">New group</button></div><div class="convs" id="convs"></div></div>
         <div class="card"><div id="chathead" class="row"></div><div class="msgs" id="msgs"></div>
           <div id="replying" class="small soft hidden"></div>
           <div class="row"><textarea id="text" rows="2" class="grow" placeholder="Message"></textarea>
@@ -66,7 +66,7 @@
     </section>
     <section data-pane="peers" class="hidden"><div class="card">
       <div class="row"><b class="grow">People</b><input id="peerq" placeholder="Search"><label class="small"><input type="checkbox" id="peerfav"> favourites</label><button id="addpeer">Add by card or address</button><button id="mycardb">My address card</button><button id="announce">Announce me</button></div>
-      <div id="mycard"></div><table><thead><tr><th></th><th>Name</th><th>Address</th><th>Hops</th><th>Through</th><th>Last heard</th><th title="Work their node asks of senders">Stamp</th><th></th></tr></thead><tbody id="peers"></tbody></table>
+      <div id="mycard"></div><table><thead><tr><th></th><th>Name</th><th>Address</th><th>Hops</th><th>Through</th><th>Last heard</th><th title="Work their node asks of senders">Stamp</th><th>Position</th><th></th></tr></thead><tbody id="peers"></tbody></table>
     </div><div class="card"><b>Blocked</b><p class="small soft">Their messages, announces and paths are dropped. On a node that routes for others, that also stops routing for them.</p><div id="blocked"></div></div>
       <div class="card"><b>Read a paper message</b><p class="small soft">Paste an lxm:// link, or scan its QR code where this browser can.</p>
         <div class="row"><input id="paperin" class="grow" placeholder="lxm://…"><button id="paperscan" class="hidden">Scan</button><button id="paperread">Read</button></div><video id="papercam" class="hidden" style="max-width:100%" playsinline></video><p id="paperout" class="small"></p></div>
@@ -96,6 +96,11 @@
         <label for="sstamp">Work asked of unknown senders</label><select id="sstamp"><option value="0">none</option><option value="8">a little (stamp 8)</option><option value="12">some (12)</option><option value="16">a lot (16)</option><option value="20">very much (20)</option></select>
         <span></span><div class="row"><button class="primary" id="ssave">Save</button><span id="ssaved" class="small soft"></span></div>
       </div><p class="small soft">Joining the public network and routing for others take effect after a restart.</p></div>
+      <div class="card"><b>This node's location</b><p class="small soft">Shared in Sideband's format: people it allows see this node on their map.</p>
+        <div class="form"><label for="llat">Latitude</label><input id="llat" placeholder="e.g. 44.26"><label for="llon">Longitude</label><input id="llon" placeholder="e.g. -72.58">
+        <label for="lans">Answer location requests from</label><select id="lans"><option value="nobody">nobody</option><option value="favorites">favourites</option><option value="anyone">anyone</option></select>
+        <label for="lwith">Send it with every message</label><input type="checkbox" id="lwith"></div>
+        <div class="row" style="margin-top:.5em"><button id="lsave">Save</button><button id="lhere">Use this device's location</button><button id="lclear">Clear</button><span id="lmsg" class="small soft"></span></div></div>
       <div class="card"><b>Messages left for later (propagation)</b><div id="prop"></div></div>
       <div class="card"><b>Identity</b><div id="idents"></div></div>
       <div class="card"><b>Plugins</b><div id="plugins"></div></div>
@@ -106,7 +111,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 let TOKEN = localStorage.getItem("loom-token") || "";
-let ME = null, TYPES = null, CUR = null, REPLY = null, STATUS = null;
+let ME = null, TYPES = null, CUR = null, REPLY = null, STATUS = null, POS = {};
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ago = (t) => { if (!t) return ""; const s = Date.now() / 1000 - t; return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : new Date(t * 1000).toLocaleDateString(); };
 const bytes = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB";
@@ -155,23 +160,31 @@ function events() {
   ws.onopen = () => ws.send(JSON.stringify({ token: TOKEN }));
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
-    if (m.ev === "message" || m.ev === "state") { if (CUR && m.data && m.data.peer === CUR) loadChat(); loadConvs(); }
-    if (["peer", "blocked", "unblocked"].includes(m.ev) && !$("peers").closest("section").classList.contains("hidden")) loadPeers();
+    if (m.ev === "message" || m.ev === "state") { if (CUR && m.data && (m.data.peer === CUR || (isGroup(CUR) && m.data.grp === CUR.slice(2)))) loadChat(); loadConvs(); }
+    if (m.ev === "group") loadConvs();
+    if (["peer", "blocked", "unblocked", "position"].includes(m.ev) && !$("peers").closest("section").classList.contains("hidden")) loadPeers();
   };
   ws.onclose = () => setTimeout(events, 3000);
 }
 
 // ---- messages
+const isGroup = (c) => c && c.startsWith("g:");
 async function loadConvs() {
-  const { conversations } = await api("GET", "/api/conversations");
-  $("convs").innerHTML = conversations.map((c) => `<div data-p="${c.peer}" class="${c.peer === CUR ? "on" : ""}"><b>${esc(c.name || short(c.peer))}</b>${c.unread ? ` <span class="good">●${c.unread}</span>` : ""}<div class="small soft">${ago(c.last_t)}${c.hops != null ? " · " + c.hops + (c.hops === 1 ? " hop" : " hops") : ""}</div></div>`).join("") || '<p class="small soft">No conversations yet. Pick someone under People, or start one with their address.</p>';
+  const [{ conversations }, { groups }] = await Promise.all([api("GET", "/api/conversations"), api("GET", "/api/groups")]);
+  $("convs").innerHTML = groups.map((g) => `<div data-p="g:${g.id}" class="${"g:" + g.id === CUR ? "on" : ""}"><b>👥 ${esc(g.name)}</b>${g.unread ? ` <span class="good">●${g.unread}</span>` : ""}<div class="small soft">${g.members.length} ${g.members.length === 1 ? "person" : "people"}${g.last_t ? " · " + ago(g.last_t) : ""}</div></div>`).join("") + conversations.map((c) => `<div data-p="${c.peer}" class="${c.peer === CUR ? "on" : ""}"><b>${esc(c.name || short(c.peer))}</b>${c.unread ? ` <span class="good">●${c.unread}</span>` : ""}<div class="small soft">${ago(c.last_t)}${c.hops != null ? " · " + c.hops + (c.hops === 1 ? " hop" : " hops") : ""}</div></div>`).join("") || '<p class="small soft">No conversations yet. Pick someone under People, or start one with their address.</p>';
   $("convs").querySelectorAll("[data-p]").forEach((d) => d.onclick = () => openChat(d.dataset.p));
 }
+$("newgroup").onclick = async () => {
+  const name = prompt("Group name:"); if (!name) return;
+  const members = (prompt("Members' addresses, separated by spaces or commas:") || "").split(/[\s,]+/).filter(Boolean);
+  try { const g = await api("POST", "/api/groups", { name, members }); openChat("g:" + g.id); } catch (e) { alert(e.message); }
+};
 $("newchat").onclick = () => { const a = prompt("Their address (32 hex digits):"); if (a && /^[0-9a-f]{32}$/i.test(a.trim())) openChat(a.trim().toLowerCase()); };
-async function openChat(p) { CUR = p; REPLY = null; $("replying").classList.add("hidden"); tab("messages"); await loadChat(); api("POST", `/api/conversations/${p}/read`).then(loadConvs); }
+async function openChat(p) { CUR = p; REPLY = null; $("replying").classList.add("hidden"); tab("messages"); await loadChat(); if (!isGroup(p)) api("POST", `/api/conversations/${p}/read`).then(loadConvs); else loadConvs(); }
 const STATES = { queued: "queued", sending: "sending…", sent: "sent", delivered: "✓ delivered", stored: "left on the propagation node", failed: "✗ not delivered", waiting: "waiting until they are heard", rejected: "refused", cancelled: "cancelled", received: "" };
 async function loadChat() {
   if (!CUR) return;
+  if (isGroup(CUR)) return loadGroup();
   const { messages } = await api("GET", "/api/messages?peer=" + CUR + "&limit=200");
   const peer = (await api("GET", "/api/peers?q=" + CUR)).peers[0];
   $("chathead").innerHTML = `<b class="grow">${esc(peer?.name || short(CUR))}</b><span class="small soft">${CUR}${peer?.hops != null ? " · " + peer.hops + (peer.hops === 1 ? " hop" : " hops") + " via " + esc(peer.via || "?") : ""}</span><button id="onpaper" title="Make the text below into an encrypted QR code to print or show">On paper</button>`;
@@ -185,19 +198,31 @@ async function loadChat() {
       loadChat();
     } catch (e) { $("senderr").textContent = e.message; }
   };
+  showMessages(messages, false);
+}
+async function loadGroup() {
+  const gid = CUR.slice(2), g = (await api("GET", "/api/groups")).groups.find((x) => x.id === gid);
+  const { messages } = await api("GET", `/api/groups/${gid}/messages`);
+  $("chathead").innerHTML = `<b class="grow">👥 ${esc(g?.name || "Group")}</b><span class="small soft">${(g?.members || []).map(short).join(", ")}</span>`;
+  showMessages(messages, true);
+}
+function voice(f) { return f.kind === "audio" ? (f.name.endsWith(".ogg") ? `<div>🎤 <a href="#" data-play="${f.id}">play voice note</a> (${bytes(f.size)})</div>` : `<div>🎤 voice note in Codec2 (${bytes(f.size)}): <a href="#" data-f="${f.id}" data-n="${esc(f.name)}">download</a></div>`) : null; }
+function showMessages(messages, group) {
   const reacts = {};
   for (const m of messages) if (m.reaction_to) (reacts[m.reaction_to] ||= []).push(m.reaction);
   $("msgs").innerHTML = messages.filter((m) => !(m.reaction_to && !m.content)).map((m) => `<div class="msg ${m.dir}" data-h="${m.hash}">
       ${m.reply_quote ? `<div class="quote">${esc(m.reply_quote)}</div>` : ""}${m.content ? `<div class="body">${esc(m.content)}</div>` : ""}
-      ${(m.files || []).map((f) => `<div>📎 <a href="#" data-f="${f.id}" data-n="${esc(f.name)}">${esc(f.name)}</a> (${bytes(f.size)})</div>`).join("")}
+      ${group && m.dir === "in" ? `<div class="small soft">${esc(m.peer.slice(0, 8))}</div>` : ""}
+      ${(m.files || []).map((f) => voice(f) || `<div>📎 <a href="#" data-f="${f.id}" data-n="${esc(f.name)}">${esc(f.name)}</a> (${bytes(f.size)})</div>`).join("")}
       ${reacts[m.hash] ? `<div class="reacts">${reacts[m.hash].map(esc).join(" ")}</div>` : ""}
-      <div class="meta">${new Date(m.t * 1000).toLocaleString()} ${m.dir === "out" ? "· " + (STATES[m.state] || m.state) + (m.state === "sending" && m.progress ? " " + Math.round(m.progress * 100) + "%" : "") : ""}${m.method ? " · " + m.method : ""}
-        · <a href="#" data-reply="${m.hash}">reply</a> · <a href="#" data-react="${m.hash}">👍</a>${m.dir === "out" && ["failed", "waiting"].includes(m.state) ? ` · <a href="#" data-resend="${m.hash}">try again</a>` : ""}</div></div>`).join("");
+      <div class="meta">${new Date(m.t * 1000).toLocaleString()} ${m.deliveries ? "· " + Object.values(m.deliveries).filter((x) => x === "delivered").length + " of " + Object.keys(m.deliveries).length + " delivered" : m.dir === "out" ? "· " + (STATES[m.state] || m.state) + (m.state === "sending" && m.progress ? " " + Math.round(m.progress * 100) + "%" : "") : ""}${m.method ? " · " + m.method : ""}
+        · <a href="#" data-reply="${m.hash}">reply</a>${group ? "" : ` · <a href="#" data-react="${m.hash}">👍</a>`}${!group && m.dir === "out" && ["failed", "waiting"].includes(m.state) ? ` · <a href="#" data-resend="${m.hash}">try again</a>` : ""}</div></div>`).join("");
   const box = $("msgs"); box.scrollTop = box.scrollHeight;
   box.querySelectorAll("[data-reply]").forEach((a) => a.onclick = (e) => { e.preventDefault(); REPLY = a.dataset.reply; $("replying").textContent = "Replying… (Esc to stop)"; $("replying").classList.remove("hidden"); $("text").focus(); });
   box.querySelectorAll("[data-react]").forEach((a) => a.onclick = (e) => { e.preventDefault(); send({ reaction: { to: a.dataset.react, emoji: "👍" } }); });
   box.querySelectorAll("[data-resend]").forEach((a) => a.onclick = async (e) => { e.preventDefault(); try { await api("POST", `/api/messages/${a.dataset.resend}/resend`); loadChat(); } catch (x) { $("senderr").textContent = x.message; } });
   box.querySelectorAll("[data-f]").forEach((a) => a.onclick = async (e) => { e.preventDefault(); const r = await fetch("api/files/" + a.dataset.f, { headers: { Authorization: "Bearer " + TOKEN } }); const u = URL.createObjectURL(await r.blob()); const l = document.createElement("a"); l.href = u; l.download = a.dataset.n; l.click(); });
+  box.querySelectorAll("[data-play]").forEach((a) => a.onclick = async (e) => { e.preventDefault(); const r = await fetch("api/files/" + a.dataset.play, { headers: { Authorization: "Bearer " + TOKEN } }); const au = document.createElement("audio"); au.controls = true; au.src = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: "audio/ogg" })); a.replaceWith(au); au.play(); });
 }
 $("text").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("send").click(); } if (e.key === "Escape") { REPLY = null; $("replying").classList.add("hidden"); } };
 $("send").onclick = async () => {
@@ -209,7 +234,8 @@ async function send(extra, force) {
   if (!CUR) { $("senderr").textContent = "Choose a conversation first."; return; }
   $("senderr").textContent = "";
   try {
-    await api("POST", "/api/messages", Object.assign({ peer: CUR, force: !!force }, extra));
+    if (isGroup(CUR)) await api("POST", `/api/groups/${CUR.slice(2)}/messages`, extra);
+    else await api("POST", "/api/messages", Object.assign({ peer: CUR, force: !!force }, extra));
     if (!extra.reaction) { $("text").value = ""; $("attach").value = ""; REPLY = null; $("replying").classList.add("hidden"); }
     loadChat(); loadConvs();
   } catch (e) {
@@ -221,9 +247,11 @@ async function send(extra, force) {
 // ---- people
 async function loadPeers() {
   const q = new URLSearchParams(); if ($("peerq").value) q.set("q", $("peerq").value); if ($("peerfav").checked) q.set("favorites", "1");
-  const { peers } = await api("GET", "/api/peers?" + q);
-  $("peers").innerHTML = peers.map((p) => `<tr><td><a href="#" data-fav="${p.hash}" data-on="${p.favorite ? 0 : 1}" title="${p.favorite ? "Remove from" : "Add to"} favourites" style="text-decoration:none">${p.favorite ? "★" : "☆"}</a></td><td>${esc(p.name || "")}${p.source === "added" && !p.last_t ? ' <span class="small soft">(added, not heard yet)</span>' : ""}</td><td><code>${p.hash}</code></td><td>${p.hops ?? ""}</td><td class="small">${esc(p.via || "")}</td><td class="small">${ago(p.last_t)}</td><td class="small">${p.stamp_cost ? p.stamp_cost + (p.ticket ? " (ticket)" : "") : ""}</td><td class="nowrap"><button data-p="${p.hash}">Message</button> <button data-block="${p.hash}" title="Block">⛔</button></td></tr>`).join("") || '<tr><td colspan="8" class="soft">Nobody yet. People appear when their nodes announce, or add one by their address card.</td></tr>';
+  const [{ peers }, { positions }] = await Promise.all([api("GET", "/api/peers?" + q), api("GET", "/api/positions")]);
+  POS = Object.fromEntries(positions.map((x) => [x.address, x]));
+  $("peers").innerHTML = peers.map((p) => `<tr><td><a href="#" data-fav="${p.hash}" data-on="${p.favorite ? 0 : 1}" title="${p.favorite ? "Remove from" : "Add to"} favourites" style="text-decoration:none">${p.favorite ? "★" : "☆"}</a></td><td>${esc(p.name || "")}${p.source === "added" && !p.last_t ? ' <span class="small soft">(added, not heard yet)</span>' : ""}</td><td><code>${p.hash}</code></td><td>${p.hops ?? ""}</td><td class="small">${esc(p.via || "")}</td><td class="small">${ago(p.last_t)}</td><td class="small">${p.stamp_cost ? p.stamp_cost + (p.ticket ? " (ticket)" : "") : ""}</td><td class="small nowrap">${POS[p.hash] ? `<a href="https://www.openstreetmap.org/?mlat=${POS[p.hash].lat}&mlon=${POS[p.hash].lon}#map=14/${POS[p.hash].lat}/${POS[p.hash].lon}" target="_blank" rel="noopener">${POS[p.hash].lat.toFixed(4)}, ${POS[p.hash].lon.toFixed(4)}</a> ${ago(POS[p.hash].t)}` : ""} <a href="#" data-ask="${p.hash}" title="Ask for their location">📍</a></td><td class="nowrap"><button data-p="${p.hash}">Message</button> <button data-block="${p.hash}" title="Block">⛔</button></td></tr>`).join("") || '<tr><td colspan="9" class="soft">Nobody yet. People appear when their nodes announce, or add one by their address card.</td></tr>';
   $("peers").querySelectorAll("[data-p]").forEach((b) => b.onclick = () => openChat(b.dataset.p));
+  $("peers").querySelectorAll("[data-ask]").forEach((a) => a.onclick = async (e) => { e.preventDefault(); try { await api("POST", "/api/telemetry/request", { peer: a.dataset.ask }); a.textContent = "asked"; } catch (x) { alert(x.message); } });
   $("peers").querySelectorAll("[data-fav]").forEach((a) => a.onclick = async (e) => { e.preventDefault(); await api("PUT", "/api/peers/" + a.dataset.fav, { favorite: a.dataset.on === "1" }); loadPeers(); });
   $("peers").querySelectorAll("[data-block]").forEach((b) => b.onclick = async () => { const why = prompt("Block this person? Their messages and announces will be dropped. Reason (optional):"); if (why === null) return; await api("POST", "/api/blocked", { address: b.dataset.block, reason: why }); loadPeers(); });
   const { blocked } = await api("GET", "/api/blocked");
@@ -344,6 +372,8 @@ async function loadSettings() {
   const s = await api("GET", "/api/settings");
   $("sname").value = s.name; $("sann").value = s.announce_every_min; $("spub").checked = s.public; $("stra").checked = s.transport;
   $("sstamp").value = String(s.stamp_cost || 0);
+  const L = await api("GET", "/api/location");
+  $("llat").value = L.location ? L.location.lat : ""; $("llon").value = L.location ? L.location.lon : ""; $("lans").value = L.answer; $("lwith").checked = L.with_messages;
   const p = await api("GET", "/api/propagation");
   $("prop").innerHTML = `<p class="small soft">A propagation node keeps messages for people who are not reachable, until they collect them.</p>
     <div class="form"><label for="pnode">Node in use</label><select id="pnode"><option value="">none</option>${p.heard.map((n) => `<option value="${n.hash}" ${n.hash === p.node ? "selected" : ""}>${esc(n.name || short(n.hash))}${n.hops != null ? " · " + n.hops + " hops" : ""}</option>`).join("")}${p.node && !p.heard.some((n) => n.hash === p.node) ? `<option value="${p.node}" selected>${short(p.node)}</option>` : ""}</select>
@@ -364,6 +394,12 @@ async function loadSettings() {
   $("plugins").innerHTML = pl.plugins.map((p) => `<div class="row"><label class="grow"><input type="checkbox" data-pl="${p.id}" ${p.enabled ? "checked" : ""}> <b>${esc(p.title)}</b> <span class="small soft">${esc(p.description)}</span>${p.error ? ` <span class="bad small">${esc(p.error)}</span>` : ""}</label></div>`).join("") + '<p class="small soft">Plugins switch on or off with the next restart.</p>';
   $("plugins").querySelectorAll("[data-pl]").forEach((c) => c.onchange = () => api("PUT", "/api/plugins/" + c.dataset.pl, { enabled: c.checked }));
 }
+$("lsave").onclick = async () => {
+  const loc = $("llat").value && $("llon").value ? { lat: +$("llat").value, lon: +$("llon").value } : null;
+  try { await api("PUT", "/api/location", Object.assign(loc ? { location: loc } : {}, { answer: $("lans").value, with_messages: $("lwith").checked })); $("lmsg").textContent = "Saved."; } catch (e) { $("lmsg").textContent = e.message; }
+};
+$("lclear").onclick = async () => { await api("PUT", "/api/location", { location: null }); $("llat").value = $("llon").value = ""; $("lmsg").textContent = "Cleared."; };
+$("lhere").onclick = () => { if (!navigator.geolocation) { $("lmsg").textContent = "This browser cannot tell."; return; } navigator.geolocation.getCurrentPosition((p) => { $("llat").value = p.coords.latitude.toFixed(6); $("llon").value = p.coords.longitude.toFixed(6); $("lmsg").textContent = "Filled in; Save to use it."; }, (e) => { $("lmsg").textContent = e.message + (location.protocol !== "https:" ? " (browsers give a location only over https)" : ""); }); };
 $("ssave").onclick = async () => {
   const r = await api("PUT", "/api/settings", { name: $("sname").value, announce_every_min: +$("sann").value, public: $("spub").checked, transport: $("stra").checked });
   await api("PUT", "/api/stamps", { cost: +$("sstamp").value });

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "meshfu-loom"
-version = "0.1.0"
+version = "0.2.0"
 description = "A Reticulum node with LXMF messaging, easy interface setup and an HTTP API; on its own or inside MeshFu."
 readme = "README.md"
 license = "MIT"

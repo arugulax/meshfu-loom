@@ -42,7 +42,7 @@
   <nav id="nav" class="hidden">
     <button data-tab="messages" class="on">Messages</button><button data-tab="peers">People</button>
     <button data-tab="interfaces">Interfaces</button><button data-tab="rnode">RNode</button>
-    <button data-tab="settings">Settings</button>
+    <button data-tab="settings">Settings</button><span id="pltabs"></span>
   </nav>
 </header>
 <main>
@@ -86,6 +86,7 @@
       <pre id="rout" class="small soft"></pre>
       <div id="rform"></div><p class="err" id="rerr"></p>
     </div></section>
+    <section data-pane="plugin" class="hidden"><iframe id="plframe" title="Plugin" style="width:100%;height:80vh;border:0"></iframe></section>
     <section data-pane="settings" class="hidden">
       <div class="card"><b>This node</b><div class="form" style="margin-top:.6em">
         <label for="sname">Name others see</label><input id="sname" maxlength="40" placeholder="(not announced until set)">
@@ -121,10 +122,15 @@ async function api(method, path, body) {
 $("go").onclick = async () => { TOKEN = $("tok").value.trim(); try { await start(); localStorage.setItem("loom-token", TOKEN); } catch (e) { $("loginerr").textContent = e.message; } };
 $("tok").onkeydown = (e) => { if (e.key === "Enter") $("go").click(); };
 document.querySelectorAll("#nav button").forEach((b) => b.onclick = () => tab(b.dataset.tab));
-function tab(name) {
-  document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+function tab(name, plugin) {
+  document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", plugin ? b.dataset.plugin === plugin : b.dataset.tab === name));
   document.querySelectorAll("[data-pane]").forEach((p) => p.classList.toggle("hidden", p.dataset.pane !== name));
+  if (plugin) { $("plframe").src = "api/plugin-panels/" + plugin; return; }
   ({ messages: loadConvs, peers: loadPeers, interfaces: loadIfaces, rnode: loadPorts, settings: loadSettings })[name]();
+}
+function pluginTabs() {   // a tab for each plugin that is running and has a panel
+  $("pltabs").innerHTML = (STATUS.plugins || []).filter((p) => p.loaded && p.panel).map((p) => `<button data-plugin="${p.id}">${esc(p.title)}</button>`).join("");
+  $("pltabs").querySelectorAll("[data-plugin]").forEach((b) => b.onclick = () => tab("plugin", b.dataset.plugin));
 }
 
 async function start() {
@@ -132,7 +138,7 @@ async function start() {
   ME = STATUS.me;
   TYPES = await api("GET", "/api/interfaces/types");
   $("login").classList.add("hidden"); $("app").classList.remove("hidden"); $("nav").classList.remove("hidden");
-  showMe(); banner(); loadConvs(); events();
+  showMe(); banner(); pluginTabs(); loadConvs(); events();
 }
 function showMe() { $("me").textContent = (ME.name || "(no name yet)") + " · " + ME.address; }
 function banner() {

@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Propagation node</title>
+<style>
+  :root { --line:#d9dde3; --soft:#5b6472; --bg:#fff; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --line:#333a44; --soft:#9aa4b2; --bg:#16191e; } }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: .2em; background: transparent; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:.8em 1em; margin:0 0 1em; background:var(--bg); }
+  .soft { color:var(--soft); } .small { font-size:.85em; } .err { color:#c0392b; }
+  .form { display:grid; grid-template-columns: 16em 1fr; gap:.45em .8em; align-items:center; }
+  input[type=text], input[type=number], textarea { font:inherit; padding:.3em .45em; border:1px solid var(--line); border-radius:6px; }
+  button { font:inherit; padding:.3em .8em; border:1px solid var(--line); border-radius:6px; background:none; cursor:pointer; }
+  .primary { background:#2563eb; color:#fff; border-color:#2563eb; }
+  table { width:100%; border-collapse:collapse; } td, th { text-align:left; padding:.3em .4em; border-bottom:1px solid var(--line); }
+  code { font-size:.9em; } .nums { display:flex; gap:2em; flex-wrap:wrap; } .nums b { font-size:1.4em; display:block; }
+</style>
+</head>
+<body>
+<div class="card">
+  <b>This node is a propagation node</b>
+  <p class="small soft">People who choose it keep their messages here while they are out of reach, and collect them later.
+    Sideband, MeshChat and Nomad Network users choose it by this address:</p>
+  <p><code id="addr"></code> <span id="name" class="soft"></span></p>
+  <div class="nums" id="nums"></div>
+</div>
+<div class="card"><b>Other propagation nodes it swaps messages with</b><div id="peers"></div></div>
+<div class="card"><b>Settings</b>
+  <div class="form" style="margin-top:.5em">
+    <label for="n">Name others see</label><input id="n" type="text" maxlength="40" placeholder="(this node's name + “mailbox”)">
+    <label for="mb">Storage limit (MB)</label><input id="mb" type="number" min="1">
+    <label for="ap">Swap with propagation nodes found on the network</label><input id="ap" type="checkbox">
+    <label for="depth">…up to this many hops away</label><input id="depth" type="number" min="1" max="32">
+    <label for="sp">Always swap with (one address per line)</label><textarea id="sp" rows="3"></textarea>
+    <label for="so">Take messages from those only</label><input id="so" type="checkbox">
+    <label for="ae">Announce every (minutes)</label><input id="ae" type="number" min="0">
+  </div>
+  <p><button class="primary" id="save">Save</button> <button id="ann">Announce now</button> <span id="msg" class="small soft"></span></p>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const size = (n) => n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB";
+const BASE = "../plugins/propagation_node/";
+async function api(method, path, body) {
+  const t = localStorage.getItem("loom-token") || "";
+  const r = await fetch(BASE + path, { method, headers: Object.assign({ "Content-Type": "application/json" }, t ? { Authorization: "Bearer " + t } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+}
+async function load() {
+  const s = await api("GET", "status"), st = s.stats || {}, ms = st.messagestore || {}, cl = st.clients || {};
+  $("addr").textContent = s.address; $("name").textContent = s.name ? "· " + s.name : "";
+  $("nums").innerHTML = `<div><b>${ms.count ?? 0}</b><span class="small soft">messages kept</span></div>
+    <div><b>${size(ms.bytes || 0)}</b><span class="small soft">of ${ms.limit ? size(ms.limit) : "no limit"}</span></div>
+    <div><b>${cl.client_propagation_messages_received ?? 0}</b><span class="small soft">left here by people</span></div>
+    <div><b>${cl.client_propagation_messages_served ?? 0}</b><span class="small soft">collected</span></div>
+    <div><b>${st.total_peers ?? 0}</b><span class="small soft">peers (${st.static_peers ?? 0} always)</span></div>`;
+  const peers = Object.entries(st.peers || {});
+  $("peers").innerHTML = peers.length ? `<table><tr><th>Node</th><th>Kind</th><th>Hops</th><th>Reachable</th><th>Messages in / out</th></tr>${peers.map(([h, p]) =>
+    `<tr><td>${esc(p.name || "")} <code class="small">${h}</code></td><td>${p.type === "static" ? "always" : "found"}</td><td>${p.network_distance ?? ""}</td><td>${p.alive ? "yes" : "no"}</td><td>${p.messages?.incoming ?? 0} / ${p.messages?.outgoing ?? 0}</td></tr>`).join("")}</table>`
+    : '<p class="small soft">None yet. Nodes are found from their announces, or added below.</p>';
+  const c = s.settings;
+  $("n").value = c.name; $("mb").value = c.storage_mb; $("ap").checked = c.autopeer; $("depth").value = c.autopeer_maxdepth;
+  $("sp").value = c.static_peers.join("\n"); $("so").checked = c.from_static_only; $("ae").value = c.announce_every_min;
+}
+$("save").onclick = async () => {
+  try {
+    await api("PUT", "settings", { name: $("n").value, storage_mb: +$("mb").value, autopeer: $("ap").checked, autopeer_maxdepth: +$("depth").value,
+      static_peers: $("sp").value.split(/\s+/).filter(Boolean), from_static_only: $("so").checked, announce_every_min: +$("ae").value });
+    $("msg").textContent = "Saved and announced."; load();
+  } catch (e) { $("msg").textContent = e.message; }
+};
+$("ann").onclick = async () => { await api("POST", "announce"); $("msg").textContent = "Announced."; };
+load().catch((e) => { document.body.innerHTML = '<p class="err">' + esc(e.message) + "</p>"; });
+setInterval(() => load().catch(() => {}), 15000);
+</script>
+</body>
+</html>

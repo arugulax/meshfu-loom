@@ -22,4 +22,4 @@ meshfu-loom = "meshfu_loom.cli:main"
 packages = ["meshfu_loom", "meshfu_loom.plugins"]
 
 [tool.setuptools.package-data]
-meshfu_loom = ["web/*", "data/*"]
+meshfu_loom = ["web/*", "data/*", "plugins/*.html"]

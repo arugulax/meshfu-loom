@@ -393,6 +393,14 @@ def create_app(engine, hub, token, plugins, restart):
         return engine.sync()
 
     # ---- plugins ---------------------------------------------------------------------------------------------
+    @app.get("/api/plugin-panels/{pid}", include_in_schema=False)
+    def plugin_panel(pid: str):
+        """A plugin's panel (a page without data: what it shows comes from the plugin's API, signed in as Loom's page is)."""
+        path = plugins.panel_path(pid) if pid in plugins.loaded else None
+        if not path:
+            raise LoomError("No panel.", status=404)
+        return FileResponse(path, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/plugins", dependencies=A)
     def list_plugins():
         """Plugins installed, and which are on."""

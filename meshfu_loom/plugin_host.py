@@ -48,6 +48,7 @@ class PluginHost:
             except Exception as e:
                 meta = {"title": pid, "description": "Could not be read: %s" % e}
             out.append({"id": pid, "title": meta.get("title", pid), "description": meta.get("description", ""),
+                        "panel": bool(meta.get("panel")),
                         "needs": meta.get("needs", []), "enabled": pid in on, "loaded": pid in self.loaded,
                         "error": self.errors.get(pid), "builtin": modname.startswith("meshfu_loom.plugins.")})
         return out
@@ -67,6 +68,18 @@ class PluginHost:
             except Exception as e:
                 self.errors[pid] = str(e)[:300] or e.__class__.__name__
                 traceback.print_exc()
+
+    def panel_path(self, pid):
+        """The HTML file a plugin shows in Loom's page (PLUGIN["panel"], beside the module), or None."""
+        mods = self._modules()
+        if pid not in mods:
+            return None
+        mod = importlib.import_module(mods[pid])
+        name = (getattr(mod, "PLUGIN", {}) or {}).get("panel")
+        if not name or "/" in name or "\\" in name or not name.endswith(".html"):
+            return None
+        path = os.path.join(os.path.dirname(mod.__file__), name)
+        return path if os.path.isfile(path) else None
 
     def on_message(self, row, msg):
         for pid, (_, _, handle) in list(self.loaded.items()):

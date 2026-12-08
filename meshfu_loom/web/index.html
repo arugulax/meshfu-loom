@@ -20,6 +20,7 @@
   button:disabled { opacity:.5; cursor:default; }
   .row { display:flex; gap:.5em; align-items:center; flex-wrap:wrap; } .grow { flex:1; }
   .soft { color:var(--soft); } .small { font-size:.88em; } .good { color:var(--good); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  .qr svg { width:100%; height:auto; display:block; } .nowrap { white-space:nowrap; }
   table { width:100%; border-collapse:collapse; } td, th { text-align:left; padding:.35em .4em; border-bottom:1px solid var(--line); vertical-align:top; }
   .split { display:grid; grid-template-columns:18em 1fr; gap:1em; } @media (max-width:700px) { .split { grid-template-columns:1fr; } }
   .convs div { padding:.45em .5em; border-radius:6px; cursor:pointer; } .convs div.on, .convs div:hover { background:var(--bg); }
@@ -64,9 +65,12 @@
       </div>
     </section>
     <section data-pane="peers" class="hidden"><div class="card">
-      <div class="row"><b class="grow">People heard on the network</b><input id="peerq" placeholder="Search"><button id="announce">Announce me</button></div>
-      <table><thead><tr><th>Name</th><th>Address</th><th>Hops</th><th>Through</th><th>Last heard</th><th></th></tr></thead><tbody id="peers"></tbody></table>
-    </div></section>
+      <div class="row"><b class="grow">People</b><input id="peerq" placeholder="Search"><label class="small"><input type="checkbox" id="peerfav"> favourites</label><button id="addpeer">Add by card or address</button><button id="mycardb">My address card</button><button id="announce">Announce me</button></div>
+      <div id="mycard"></div><table><thead><tr><th></th><th>Name</th><th>Address</th><th>Hops</th><th>Through</th><th>Last heard</th><th title="Work their node asks of senders">Stamp</th><th></th></tr></thead><tbody id="peers"></tbody></table>
+    </div><div class="card"><b>Blocked</b><p class="small soft">Their messages, announces and paths are dropped. On a node that routes for others, that also stops routing for them.</p><div id="blocked"></div></div>
+      <div class="card"><b>Read a paper message</b><p class="small soft">Paste an lxm:// link, or scan its QR code where this browser can.</p>
+        <div class="row"><input id="paperin" class="grow" placeholder="lxm://…"><button id="paperscan" class="hidden">Scan</button><button id="paperread">Read</button></div><video id="papercam" class="hidden" style="max-width:100%" playsinline></video><p id="paperout" class="small"></p></div>
+    </section>
     <section data-pane="interfaces" class="hidden">
       <div class="card"><div class="row"><b class="grow">Interfaces</b><span id="pending" class="warn small"></span><button id="restart" class="primary hidden">Restart to apply</button></div>
         <table><thead><tr><th>Name</th><th>Type</th><th>State</th><th>Traffic</th><th></th></tr></thead><tbody id="ifaces"></tbody></table></div>
@@ -88,6 +92,7 @@
         <label for="sann">Announce every (minutes)</label><input id="sann" type="number" min="0" max="1440">
         <label for="spub">Join the public network</label><input id="spub" type="checkbox">
         <label for="stra">Route for others (transport)</label><input id="stra" type="checkbox">
+        <label for="sstamp">Work asked of unknown senders</label><select id="sstamp"><option value="0">none</option><option value="8">a little (stamp 8)</option><option value="12">some (12)</option><option value="16">a lot (16)</option><option value="20">very much (20)</option></select>
         <span></span><div class="row"><button class="primary" id="ssave">Save</button><span id="ssaved" class="small soft"></span></div>
       </div><p class="small soft">Joining the public network and routing for others take effect after a restart.</p></div>
       <div class="card"><b>Messages left for later (propagation)</b><div id="prop"></div></div>
@@ -145,7 +150,7 @@ function events() {
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.ev === "message" || m.ev === "state") { if (CUR && m.data && m.data.peer === CUR) loadChat(); loadConvs(); }
-    if (m.ev === "peer" && !$("peers").closest("section").classList.contains("hidden")) loadPeers();
+    if (["peer", "blocked", "unblocked"].includes(m.ev) && !$("peers").closest("section").classList.contains("hidden")) loadPeers();
   };
   ws.onclose = () => setTimeout(events, 3000);
 }
@@ -163,7 +168,17 @@ async function loadChat() {
   if (!CUR) return;
   const { messages } = await api("GET", "/api/messages?peer=" + CUR + "&limit=200");
   const peer = (await api("GET", "/api/peers?q=" + CUR)).peers[0];
-  $("chathead").innerHTML = `<b class="grow">${esc(peer?.name || short(CUR))}</b><span class="small soft">${CUR}${peer?.hops != null ? " · " + peer.hops + (peer.hops === 1 ? " hop" : " hops") + " via " + esc(peer.via || "?") : ""}</span>`;
+  $("chathead").innerHTML = `<b class="grow">${esc(peer?.name || short(CUR))}</b><span class="small soft">${CUR}${peer?.hops != null ? " · " + peer.hops + (peer.hops === 1 ? " hop" : " hops") + " via " + esc(peer.via || "?") : ""}</span><button id="onpaper" title="Make the text below into an encrypted QR code to print or show">On paper</button>`;
+  $("onpaper").onclick = async () => {
+    if (!$("text").value.trim()) { $("senderr").textContent = "Write the message first, then choose On paper."; return; }
+    try {
+      const r = await api("POST", "/api/paper", { peer: CUR, text: $("text").value });
+      $("text").value = "";
+      const w = window.open("", "_blank");
+      w.document.write(`<!DOCTYPE html><title>Paper message</title><body style="font-family:sans-serif;max-width:40em;margin:2em auto"><h2>Message for ${esc(peer?.name || CUR)}</h2><div style="width:22em">${r.svg.replace("<svg", '<svg style="width:100%;height:auto"')}</div><p>Only the person it is for can read it. Scan it with Sideband, MeshChat or MeshFu Loom (People, Read a paper message), or carry it to a node that forwards it.</p><p style="word-break:break-all;font-size:.7em">${esc(r.uri)}</p><button onclick="print()">Print</button></body>`);
+      loadChat();
+    } catch (e) { $("senderr").textContent = e.message; }
+  };
   const reacts = {};
   for (const m of messages) if (m.reaction_to) (reacts[m.reaction_to] ||= []).push(m.reaction);
   $("msgs").innerHTML = messages.filter((m) => !(m.reaction_to && !m.content)).map((m) => `<div class="msg ${m.dir}" data-h="${m.hash}">
@@ -199,11 +214,43 @@ async function send(extra, force) {
 
 // ---- people
 async function loadPeers() {
-  const { peers } = await api("GET", "/api/peers" + ($("peerq").value ? "?q=" + encodeURIComponent($("peerq").value) : ""));
-  $("peers").innerHTML = peers.map((p) => `<tr><td>${esc(p.name || "")}</td><td><code>${p.hash}</code></td><td>${p.hops ?? ""}</td><td class="small">${esc(p.via || "")}</td><td class="small">${ago(p.last_t)}</td><td><button data-p="${p.hash}">Message</button></td></tr>`).join("") || '<tr><td colspan="6" class="soft">Nobody heard yet. People appear when their nodes announce.</td></tr>';
+  const q = new URLSearchParams(); if ($("peerq").value) q.set("q", $("peerq").value); if ($("peerfav").checked) q.set("favorites", "1");
+  const { peers } = await api("GET", "/api/peers?" + q);
+  $("peers").innerHTML = peers.map((p) => `<tr><td><a href="#" data-fav="${p.hash}" data-on="${p.favorite ? 0 : 1}" title="${p.favorite ? "Remove from" : "Add to"} favourites" style="text-decoration:none">${p.favorite ? "★" : "☆"}</a></td><td>${esc(p.name || "")}${p.source === "added" && !p.last_t ? ' <span class="small soft">(added, not heard yet)</span>' : ""}</td><td><code>${p.hash}</code></td><td>${p.hops ?? ""}</td><td class="small">${esc(p.via || "")}</td><td class="small">${ago(p.last_t)}</td><td class="small">${p.stamp_cost ? p.stamp_cost + (p.ticket ? " (ticket)" : "") : ""}</td><td class="nowrap"><button data-p="${p.hash}">Message</button> <button data-block="${p.hash}" title="Block">⛔</button></td></tr>`).join("") || '<tr><td colspan="8" class="soft">Nobody yet. People appear when their nodes announce, or add one by their address card.</td></tr>';
   $("peers").querySelectorAll("[data-p]").forEach((b) => b.onclick = () => openChat(b.dataset.p));
+  $("peers").querySelectorAll("[data-fav]").forEach((a) => a.onclick = async (e) => { e.preventDefault(); await api("PUT", "/api/peers/" + a.dataset.fav, { favorite: a.dataset.on === "1" }); loadPeers(); });
+  $("peers").querySelectorAll("[data-block]").forEach((b) => b.onclick = async () => { const why = prompt("Block this person? Their messages and announces will be dropped. Reason (optional):"); if (why === null) return; await api("POST", "/api/blocked", { address: b.dataset.block, reason: why }); loadPeers(); });
+  const { blocked } = await api("GET", "/api/blocked");
+  $("blocked").innerHTML = blocked.map((b) => `<div class="row"><span class="grow">${esc(b.name || "")} <code>${b.address}</code> <span class="small soft">${esc(b.reason || "")}</span></span><button data-unblock="${b.address}">Unblock</button></div>`).join("") || '<p class="small soft">Nobody.</p>';
+  $("blocked").querySelectorAll("[data-unblock]").forEach((b) => b.onclick = async () => { await api("DELETE", "/api/blocked/" + b.dataset.unblock); loadPeers(); });
 }
 $("peerq").oninput = loadPeers;
+$("peerfav").onchange = loadPeers;
+$("addpeer").onclick = async () => {
+  const uri = prompt("Their address card (lxma://…), or their address:"); if (!uri) return;
+  const name = prompt("A name for them (optional):") || "";
+  try { await api("POST", "/api/peers", { uri, name }); loadPeers(); } catch (e) { alert(e.message); }
+};
+$("mycardb").onclick = async () => {
+  if ($("mycard").innerHTML) { $("mycard").innerHTML = ""; return; }
+  const c = await api("GET", "/api/identity/card");
+  $("mycard").innerHTML = `<div class="row" style="align-items:flex-start;margin:.5em 0"><div class="qr" style="width:11em;flex:none;background:#fff;padding:.3em">${c.svg}</div><div class="grow small"><p>Others scan this, or paste the line below, to add this node${c.name ? " (" + esc(c.name) + ")" : ""}. It holds the public key, so they can write before this node has announced.</p><code style="word-break:break-all">${esc(c.uri)}</code><div class="row" style="margin-top:.4em"><button id="copycard">Copy</button></div></div></div>`;
+  $("copycard").onclick = () => navigator.clipboard.writeText(c.uri);
+};
+async function readPaper(uri) {
+  try { const r = await api("POST", "/api/paper/read", { uri }); $("paperout").textContent = r.text; $("paperin").value = ""; loadConvs(); } catch (e) { $("paperout").textContent = e.message; }
+}
+$("paperread").onclick = () => readPaper($("paperin").value);
+if ("BarcodeDetector" in window) $("paperscan").classList.remove("hidden");
+$("paperscan").onclick = async () => {
+  const v = $("papercam"), det = new BarcodeDetector({ formats: ["qr_code"] });
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } }).catch((e) => { $("paperout").textContent = "No camera: " + e.message; });
+  if (!stream) return;
+  v.srcObject = stream; v.classList.remove("hidden"); await v.play();
+  const stop = () => { stream.getTracks().forEach((t) => t.stop()); v.classList.add("hidden"); };
+  const look = async () => { const codes = await det.detect(v).catch(() => []); const hit = codes.find((c) => /^lxm:\/\//i.test(c.rawValue)); if (hit) { stop(); readPaper(hit.rawValue); } else if (!v.classList.contains("hidden")) setTimeout(look, 300); };
+  look(); setTimeout(stop, 60000);
+};
 $("announce").onclick = async () => { await api("POST", "/api/announce"); $("announce").textContent = "Announced"; setTimeout(() => $("announce").textContent = "Announce me", 2000); };
 
 // ---- interfaces
@@ -290,6 +337,7 @@ $("rinfo").onclick = async () => {
 async function loadSettings() {
   const s = await api("GET", "/api/settings");
   $("sname").value = s.name; $("sann").value = s.announce_every_min; $("spub").checked = s.public; $("stra").checked = s.transport;
+  $("sstamp").value = String(s.stamp_cost || 0);
   const p = await api("GET", "/api/propagation");
   $("prop").innerHTML = `<p class="small soft">A propagation node keeps messages for people who are not reachable, until they collect them.</p>
     <div class="form"><label for="pnode">Node in use</label><select id="pnode"><option value="">none</option>${p.heard.map((n) => `<option value="${n.hash}" ${n.hash === p.node ? "selected" : ""}>${esc(n.name || short(n.hash))}${n.hops != null ? " · " + n.hops + " hops" : ""}</option>`).join("")}${p.node && !p.heard.some((n) => n.hash === p.node) ? `<option value="${p.node}" selected>${short(p.node)}</option>` : ""}</select>
@@ -312,6 +360,7 @@ async function loadSettings() {
 }
 $("ssave").onclick = async () => {
   const r = await api("PUT", "/api/settings", { name: $("sname").value, announce_every_min: +$("sann").value, public: $("spub").checked, transport: $("stra").checked });
+  await api("PUT", "/api/stamps", { cost: +$("sstamp").value });
   ME.name = r.name; showMe(); $("ssaved").textContent = r.pending_restart.length ? "Saved; restart under Interfaces to apply." : "Saved.";
 };
 

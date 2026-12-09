@@ -48,6 +48,22 @@ def serve(a):
         sys.stdout.flush()
         os.execv(sys.executable, [sys.executable, "-m", "meshfu_loom"] + sys.argv[1:])
 
+    parent = os.environ.get("MESHFU_PARENT_PID", "")
+    if parent.isdigit():                         # run by MeshFu: when MeshFu is gone, so is this node (also after a restart in place)
+        import threading as _th
+
+        def watch(pid=int(parent)):
+            import time as _t
+            while True:
+                _t.sleep(2)
+                if os.getppid() != pid:
+                    try:
+                        plugins.stop()
+                        engine.stop()
+                    finally:
+                        os._exit(0)
+        _th.Thread(target=watch, daemon=True, name="loom-parent").start()
+
     app = create_app(engine, hub, token, plugins, restart)
     plugins.load(app)
     scheme = "https" if a.cert else "http"

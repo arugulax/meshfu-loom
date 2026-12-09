@@ -7,7 +7,7 @@ import json, os, re, threading, time, urllib.parse, urllib.request
 
 from fastapi.responses import PlainTextResponse
 
-PLUGIN = {"id": "monitoring", "title": "Monitoring",
+PLUGIN = {"requires": ["messages:read", "settings:read", "network:raw"], "id": "monitoring", "title": "Monitoring",
           "description": "This node's numbers for Prometheus and InfluxDB (Grafana dashboards).", "panel": "monitoring.html"}
 DEFAULTS = {"influx_url": "", "influx_org": "", "influx_bucket": "", "influx_token": "", "every_s": 60}
 

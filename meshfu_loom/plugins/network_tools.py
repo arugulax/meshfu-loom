@@ -2,7 +2,7 @@
 routing table, interface counters, and the stream of announces heard, each with what it means in plain words."""
 import collections, re, threading, time
 
-PLUGIN = {"id": "network_tools", "title": "Network tools",
+PLUGIN = {"requires": ["settings:read", "network:raw"], "id": "network_tools", "title": "Network tools",
           "description": "Paths, probes, the routing table, interface counters and the announces heard.", "panel": "network_tools.html"}
 
 HASH = re.compile(r"^[0-9a-f]{32}$")

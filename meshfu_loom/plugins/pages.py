@@ -7,7 +7,7 @@ import os, re, threading, time
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-PLUGIN = {"id": "pages", "title": "Pages (Nomad Network)", "description": "Browse pages and download files from Nomad Network nodes.",
+PLUGIN = {"requires": ["files:write", "network:raw"], "id": "pages", "title": "Pages (Nomad Network)", "description": "Browse pages and download files from Nomad Network nodes.",
           "panel": "pages.html"}
 MAX_FILE = 10 * 1024 * 1024
 MAX_PAGE = 400_000

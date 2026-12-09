@@ -8,7 +8,7 @@ A hub knows who is in which room and passes messages on; it keeps no history. Th
 rooms it is in."""
 import json, os, re, secrets, sqlite3, threading, time
 
-PLUGIN = {"id": "rooms", "title": "Rooms (Relay Chat)",
+PLUGIN = {"requires": ["identity:use", "settings:read", "network:raw"], "id": "rooms", "title": "Rooms (Relay Chat)",
           "description": "Chat rooms on RRC hubs, shared with MeshChatX and Nomad Network users; host a hub here too.",
           "panel": "rooms.html", "needs": ["cbor2"]}
 

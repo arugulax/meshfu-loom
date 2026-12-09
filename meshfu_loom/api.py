@@ -502,10 +502,13 @@ def create_app(engine, hub, token, plugins, restart):
 
     @app.put("/api/plugins/{pid}", dependencies=A)
     def switch_plugin(pid: str, body: dict):
-        """Switch a plugin on or off (from the next restart)."""
+        """Switch a plugin on or off (from the next restart). Switching on: {"enabled": true, "optional": [permissions]}; it gets
+        the permissions it requires and the optional ones listed."""
         if not any(p["id"] == pid for p in plugins.available()):
             raise LoomError("No such plugin.", status=404)
         on = [p for p in s["plugins"] if p != pid] + ([pid] if body.get("enabled") else [])
+        if body.get("enabled"):                          # it gets what it requires, and the optional permissions chosen
+            plugins.allow(pid, body.get("optional") or [])
         s.update(plugins=on)
         return {"plugins": plugins.available(), "pending_restart": pending()}
 

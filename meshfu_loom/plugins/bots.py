@@ -6,7 +6,7 @@ Never more than three answers a minute to one person, and never an answer to an 
 to each other for ever."""
 import collections, json, os, re, threading, time
 
-PLUGIN = {"id": "bots", "title": "Bots", "description": "Answer messages by rules, with an away message.", "panel": "bots.html"}
+PLUGIN = {"requires": ["messages:read", "messages:send"], "id": "bots", "title": "Bots", "description": "Answer messages by rules, with an away message.", "panel": "bots.html"}
 DEFAULTS = {"rules": [], "away": "", "ping": True}
 WHEN = ("exact", "starts", "contains")
 MARK = "⁣"                    # an invisible separator at the end of an answer: an answer is never answered

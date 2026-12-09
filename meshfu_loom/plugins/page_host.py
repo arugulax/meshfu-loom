@@ -5,7 +5,7 @@ Pages are written in the panel's editor, with a preview. They are served as they
 (Nomad Network's executable pages) are not supported, so nothing a visitor sends runs anything here."""
 import base64, json, os, re, threading, time
 
-PLUGIN = {"id": "page_host", "title": "Page hosting",
+PLUGIN = {"requires": ["identity:use", "settings:read", "network:raw"], "id": "page_host", "title": "Page hosting",
           "description": "Serve pages and files from this node to Nomad Network and MeshChat users, with an editor.",
           "panel": "page_host.html"}
 

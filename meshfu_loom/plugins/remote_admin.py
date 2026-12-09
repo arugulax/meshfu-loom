@@ -7,7 +7,7 @@ administrator (any command) or limited to an exact list of commands. Commands ru
 without a shell (no pipes, no ";"), with a time limit. Every command received is written to the log, allowed or not."""
 import collections, json, os, re, shlex, subprocess, threading, time
 
-PLUGIN = {"id": "remote_admin", "title": "Remote administration",
+PLUGIN = {"requires": ["identity:use", "messages:read", "network:raw"], "id": "remote_admin", "title": "Remote administration",
           "description": "Run commands on other Reticulum nodes, and let chosen people run commands here (rnx).", "panel": "remote_admin.html"}
 DEFAULTS = {"accept": False, "allowed": [], "max_timeout_s": 60}
 LEVELS = ("admin", "limited")

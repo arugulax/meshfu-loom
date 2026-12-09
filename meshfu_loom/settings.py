@@ -23,6 +23,7 @@ DEFAULTS = {
     "stamp_cost": 0,                # proof of work asked of unknown senders: 0 (off), 8, 12, 16 or 20
     "allow_pipe_interface": False,  # Pipe interfaces start a program: off until the owner switches them on
     "plugins": ["pages"],           # plugins switched on
+    "plugin_grants": {},            # plugin id -> the permissions it was allowed (plugin_host.SCOPES)
     "loglevel": 2,
     "interfaces": [],               # [{"name", "type", "enabled", "origin", ...options}]
 }

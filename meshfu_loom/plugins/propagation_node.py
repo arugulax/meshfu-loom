@@ -7,7 +7,7 @@ propagation nodes found on the network (and how far away), nodes to always peer 
 those only, and how often to announce."""
 import json, os, threading, time
 
-PLUGIN = {"id": "propagation_node", "title": "Propagation node",
+PLUGIN = {"requires": ["settings:read", "network:raw", "propagation:manage"], "id": "propagation_node", "title": "Propagation node",
           "description": "Keep messages for people who are offline until they collect them (the area's mailbox), "
                          "and swap them with other propagation nodes.", "panel": "propagation_node.html"}
 

@@ -11,7 +11,7 @@ their own.
 
 - **Interfaces from forms and presets:** local network (automatic), the public Reticulum network through community
   hubs, a RadioHead or any Reticulum node over TCP, a hub for others, LoRa with an RNode, packet radio (KISS, AX.25,
-  Direwolf), UDP, serial and backbone links. LoRa settings are checked against the region's band and power limits.
+  Direwolf), UDP, I2P, serial and backbone links. Pipe interfaces only when switched on. LoRa settings are checked against the region's band and power limits.
 - **RNode provisioning:** read a board that already runs RNode firmware, set it up (mode, radio values, Bluetooth,
   display) and add it as an interface in one step. Loom never writes firmware; flash new boards with a flasher made
   for them.
@@ -20,13 +20,23 @@ their own.
   a peer not heard yet waits and goes as soon as it is. Large messages over slow radio paths ask first.
 - **Propagation nodes:** chosen by hand or the nearest one heard, collected on a schedule.
 - **Identities:** several kept, one in use; import and export in Sideband's format.
-- **Plugins** for everything beyond that. Included: Pages (browse Nomad Network pages and download files).
+- **Plugins** for everything beyond that, each off until switched on under Settings, Plugins: Pages (browse Nomad
+  Network pages and download files), Page hosting, Propagation node (this node as the area's mailbox), Rooms (group
+  chat), Network tools, Monitoring (Prometheus and InfluxDB), Bots, and Remote administration.
+- **Location sharing** in Sideband's format, off at first, with a precision for each person and group.
 - **An HTTP API and live events**, which Loom's page, MeshFu and other programs use.
+
+## Status
+
+Version 0.98 is a testing preview, released with MeshFu 0.98. Most features work; some bugs remain in less common
+setups. Please report what you find in the issues.
 
 ## Running it
 
+Loom is not on PyPI yet. Install it from its release on GitHub (Python 3.10 or newer):
+
 ```
-pip install meshfu-loom
+pip install https://github.com/arugulax/meshfu-loom/releases/download/v0.98.0/meshfu_loom-0.98.0-py3-none-any.whl
 meshfu-loom serve                      # http://127.0.0.1:8740/
 meshfu-loom token                      # the token the page asks for
 ```
@@ -40,6 +50,16 @@ finds nodes on the local network. The page says so, with one switch to stay off 
 empty, and announced as such, until you set one.
 
 Other commands: `meshfu-loom ports` lists serial ports; `meshfu-loom rnode-info PORT` reads an RNode.
+
+## Add-ons
+
+Two plugins are packages of their own, because of what they are built on:
+
+- [MeshFu Loom Voice](https://github.com/arugulax/meshfu-loom-voice) (MIT): calls, push to talk, voice rooms and
+  voicemail, with the browser as microphone and speaker. It needs LXST, which you install yourself because its license
+  does not allow it to be bundled.
+- [MeshFu Loom Library](https://github.com/arugulax/meshfu-loom-library) (GPL-3.0-or-later, because of libzim): ZIM
+  archives such as Wikipedia served as pages over Reticulum.
 
 ## The API
 

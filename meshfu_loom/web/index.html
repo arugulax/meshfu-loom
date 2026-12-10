@@ -405,7 +405,7 @@ async function loadSettings() {
     + (perms(p).length ? `<br><span class="small soft">Allowed to: ${esc(perms(p).join("; "))}</span>` : "") + `</label></div>`).join("") + '<p class="small soft">Plugins turn on or off when Loom restarts.</p>';
   $("plugins").querySelectorAll("[data-pl]").forEach((c) => c.onchange = async () => {
     const p = pl.plugins.find((x) => x.id === c.dataset.pl);
-    if (c.checked && perms(p).length && !confirm(`Turn on ${p.title}? It will be allowed to:\n\n- ${perms(p).join("\n- ")}${(p.requires || []).includes("engine:full") ? "\n\nThis older plugin doesn't declare its permissions, so it gets full access to Loom." : ""}`)) { c.checked = false; return; }
+    if (c.checked && perms(p).length && !confirm(`Turn on ${p.title}? It will be allowed to:\n\n- ${perms(p).join("\n- ")}${(p.requires || []).includes("engine:full") ? "\n\nThis older plugin doesn't declare its permissions, so it gets full access to Loom." : ""}\n\nPlugins run inside Loom, so a plugin written to get around these limits could. Turn on only plugins you trust.`)) { c.checked = false; return; }
     await api("PUT", "/api/plugins/" + c.dataset.pl, { enabled: c.checked });
   });
 }

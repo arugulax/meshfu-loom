@@ -29,6 +29,9 @@ ENGINE_SCOPE = {"send": "messages:send", "store": "messages:read", "identity": "
                 "_put_file": "files:write", "get_item": "files:read", "set_propagation": "propagation:manage"}
 
 
+_ENGINES = {}
+
+
 class PermissionDenied(Exception):
     pass
 
@@ -42,19 +45,24 @@ def declared(meta):
 
 
 class Guarded:
-    """The engine as a plugin sees it: each part answers only if the plugin holds the permission it belongs to."""
+    """The engine as a plugin sees it: each part answers only if the plugin holds the permission it belongs to.
+
+    Plugins run inside Loom's own process, so these permissions keep a well-meaning plugin to what an administrator
+    allowed and show what it does; they can't stop code written to get around them (Python inside one process can
+    always reach further). Install only plugins you trust."""
+
+    __slots__ = ("_get",)
 
     def __init__(self, engine, pid, granted):
-        object.__setattr__(self, "_e", engine)
-        object.__setattr__(self, "_pid", pid)
-        object.__setattr__(self, "_granted", granted)
+        def get(name):                                   # the engine stays in this closure, not in an attribute of the proxy
+            need = None if name in ALWAYS else ENGINE_SCOPE.get(name, "engine:full")
+            if need and need not in granted and "engine:full" not in granted:
+                raise PermissionDenied("The %s plugin was not allowed to %s (%s)." % (pid, SCOPES[need], need))
+            return getattr(engine, name)
+        object.__setattr__(self, "_get", get)
 
     def __getattr__(self, name):
-        g = object.__getattribute__(self, "_granted")
-        need = None if name in ALWAYS else ENGINE_SCOPE.get(name, "engine:full")
-        if need and need not in g and "engine:full" not in g:
-            raise PermissionDenied("The %s plugin was not allowed to %s (%s)." % (object.__getattribute__(self, "_pid"), SCOPES[need], need))
-        return getattr(object.__getattribute__(self, "_e"), name)
+        return object.__getattribute__(self, "_get")(name)
 
     def __setattr__(self, name, value):
         raise PermissionDenied("A plugin cannot change Loom's engine.")
@@ -63,7 +71,7 @@ class Guarded:
 class Context:
     def __init__(self, host, pid, granted=()):
         self.id, self.granted = pid, set(granted)
-        self._engine = host.engine
+        _ENGINES[id(self)] = host.engine                 # kept apart from the context the plugin is handed
         self.engine = Guarded(host.engine, pid, self.granted)
         self.data_dir = os.path.join(host.engine.dir, "plugins", pid)
         os.makedirs(self.data_dir, mode=0o700, exist_ok=True)
@@ -77,22 +85,22 @@ class Context:
     @property
     def store(self):
         self._need("messages:read")
-        return self._engine.store
+        return _ENGINES[id(self)].store
 
     @property
     def settings(self):
         self._need("settings:read")
-        return self._engine.settings
+        return _ENGINES[id(self)].settings
 
     @property
     def RNS(self):
         self._need("network:raw")
-        return self._engine.RNS
+        return _ENGINES[id(self)].RNS
 
     @property
     def LXMF(self):
         self._need("network:raw")
-        return self._engine.LXMF
+        return _ENGINES[id(self)].LXMF
 
     def emit(self, event, data=None):
         self._emit("%s.%s" % (self.id, event), data)

@@ -36,7 +36,7 @@ setups. Please report what you find in the issues.
 Loom is not on PyPI yet. Install it from its release on GitHub (Python 3.10 or newer):
 
 ```
-pip install https://github.com/arugulax/meshfu-loom/releases/download/v0.98.0/meshfu_loom-0.98.0-py3-none-any.whl
+pip install https://github.com/meshfu-hq/meshfu-loom/releases/download/v0.98.0/meshfu_loom-0.98.0-py3-none-any.whl
 meshfu-loom serve                      # http://127.0.0.1:8740/
 meshfu-loom token                      # the token the page asks for
 ```
@@ -55,10 +55,10 @@ Other commands: `meshfu-loom ports` lists serial ports; `meshfu-loom rnode-info 
 
 Two plugins are packages of their own, because of what they are built on:
 
-- [MeshFu Loom Voice](https://github.com/arugulax/meshfu-loom-voice) (MIT): calls, push to talk, voice rooms and
+- [MeshFu Loom Voice](https://github.com/meshfu-hq/meshfu-loom-voice) (MIT): calls, push to talk, voice rooms and
   voicemail, with the browser as microphone and speaker. It needs LXST, which you install yourself because its license
   does not allow it to be bundled.
-- [MeshFu Loom Library](https://github.com/arugulax/meshfu-loom-library) (GPL-3.0-or-later, because of libzim): ZIM
+- [MeshFu Loom Library](https://github.com/meshfu-hq/meshfu-loom-library) (GPL-3.0-or-later, because of libzim): ZIM
   archives such as Wikipedia served as pages over Reticulum.
 
 ## The API

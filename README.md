@@ -28,7 +28,7 @@ their own.
 
 ## Status
 
-Version 0.98 is a testing preview, released with MeshFu 0.98. Most features work; some bugs remain in less common
+Version 0.99 is a testing preview, released with MeshFu 0.99. Most features work; some bugs remain in less common
 setups. Please report what you find in the issues.
 
 ## Running it
@@ -36,7 +36,7 @@ setups. Please report what you find in the issues.
 Loom is not on PyPI yet. Install it from its release on GitHub (Python 3.10 or newer):
 
 ```
-pip install https://github.com/meshfu-hq/meshfu-loom/releases/download/v0.98.0/meshfu_loom-0.98.0-py3-none-any.whl
+pip install https://github.com/meshfu-hq/meshfu-loom/releases/download/v0.99.0/meshfu_loom-0.99.0-py3-none-any.whl
 meshfu-loom serve                      # http://127.0.0.1:8740/
 meshfu-loom token                      # the token the page asks for
 ```
